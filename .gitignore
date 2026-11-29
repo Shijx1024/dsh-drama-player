@@ -1,0 +1,11 @@
+node_modules/
+work/
+dist/
+*.tgz
+.env
+.env.*
+!.env.example
+*.log
+anonymous.json
+playwright-report/
+test-results/

@@ -1,0 +1,19 @@
+{
+  "name": "dsh-plugin-djplayer",
+  "version": "0.0.1",
+  "private": true,
+  "description": "DeepSeek Harness short-drama plugin: phase-one feasibility probes",
+  "license": "GPL-3.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "probe:web": "node scripts/probe-web.mjs",
+    "probe:desktop": "node scripts/probe-desktop.mjs",
+    "probe:sdk": "node scripts/probe-sdk.mjs"
+  },
+  "devDependencies": {
+    "openhongguo": "0.4.1",
+    "playwright-core": "1.65.1"
+  }
+}

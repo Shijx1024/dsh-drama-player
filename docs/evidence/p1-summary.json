@@ -1,0 +1,65 @@
+{
+  "observed_at": "2026-11-29",
+  "target": {
+    "platform": "windows",
+    "dsh_version": "0.2.2-rc.5",
+    "no_phone_or_emulator": true,
+    "play_inside_dsh": true
+  },
+  "official_web": {
+    "series_id": "7710503618658454553",
+    "auth": "fresh-anonymous-context",
+    "chrome_version": "158.0.8127.37",
+    "http_status": 200,
+    "results": {
+      "chrome": [
+        {"episode": 1, "result": "video-advanced", "progress_ms": 3010, "decoded_frames": 75},
+        {"episode": 5, "result": "video-advanced", "progress_ms": 3010, "decoded_frames": 75},
+        {"episode": 6, "result": "app-download-required", "observed_episode": 5}
+      ],
+      "dsh_desktop_webview": [
+        {"episode": 1, "result": "video-advanced", "progress_ms": 3010, "decoded_frames": 75},
+        {"episode": 5, "result": "video-advanced", "progress_ms": 3020, "decoded_frames": 75},
+        {"episode": 6, "result": "app-download-required", "observed_episode": 5}
+      ]
+    },
+    "audio_audibility_verified": false,
+    "complete_series_available": false
+  },
+  "openhongguo": {
+    "version": "0.4.1",
+    "source_commit": "cac5dbc0e1150c0f93e309d8de68bb483f50f499",
+    "registry_signature_verified": true,
+    "attestation_verified": true,
+    "lifecycle_scripts": [],
+    "runtime_dependencies": [],
+    "wasm_loaded": true,
+    "offline_contract_tests": {"passed": 6, "failed": 0},
+    "online": {
+      "catalog_series": [
+        {"series_id": "7710503618658454553", "episodes": 78},
+        {"series_id": "7711774188112972825", "episodes": 187}
+      ],
+      "playback_http_status": 200,
+      "playback_response_bytes": 0,
+      "anonymous_devices_tested": 3,
+      "external_signer_used": false,
+      "final_error_code": "ANONYMOUS_LIMITED",
+      "playback_model_received": false,
+      "video_stream_obtained": false
+    }
+  },
+  "decision": {
+    "official_web_in_dsh": "supported-open-episodes-only",
+    "openhongguo_current_playback": "failed",
+    "full_series_without_non_web_source": false,
+    "immediate_from_scratch_reverse_engineering": "not-justified-yet",
+    "required_before_player_product": [
+      "authorized-or-compatible-playback-source",
+      "actual-playback-proof-on-middle-or-last-episode",
+      "repeatable-two-process-validation",
+      "license-review",
+      "dsh-plugin-playback-control-contract"
+    ]
+  }
+}
