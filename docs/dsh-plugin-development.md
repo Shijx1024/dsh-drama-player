@@ -1,142 +1,107 @@
-# DSH 插件开发说明
+# DSH 插件开发工作流
 
-本文根据 DeepSeek Harness `0.2.2-rc.5` 的公开文档和该版本桌面安装包，整理本项目所需的插件机制。DSH 处于开发预览阶段，正式开发必须继续锁定实际使用的版本。
+从确定扩展点开始，在工作区制作 bundle，在开发 profile 安装并验证，最后用实际分发包复验。
 
-## 基本模型
+## 1. 确定目标版本和扩展点
 
-DSH 基于 Cordis，插件是一个可加载模块。Host 插件通常导出一个 `apply(ctx)`：
+记录目标 DSH 的实际版本、运行形态（Desktop、Web 或 CLI）和测试 profile。用目标安装版自带的 `dsh-doc` 核对接口。`references/locate-docs.md` 说明如何定位 `DSH_INSTALL_DIR`、CLI manifest 和 Desktop 归档内的文档。`DSH_PROFILE_DIR` 指向用户 profile。
 
-```ts
-import type { Context } from '@deepseek-ai/cordis'
+先写出主验收场景，包括用户从哪里触发、预期结果，以及功能对整个 profile 生效还是只对选用特定 Agent preset 的会话生效。按这个场景选择最小的扩展方式。
 
-export const name = 'dsh-plugin-djplayer'
-export const inject = ['tools']
-
-export function apply(ctx: Context) {
-  // 注册服务、工具、事件和清理逻辑
-}
-```
-
-`inject` 中的服务就绪后才会调用 `apply`。通过上下文注册的监听、工具和计时器会随插件卸载自动清理。网络连接、子进程和播放器实例等资源应在 `ctx.effect()` 返回的 disposer 中串行关闭。
-
-## Host 与 Client 分工
-
-本项目建议拆成两个面：
-
-| 面 | 责任 | 不应承担 |
+| 需求 | 起点 | 查阅 `dsh-doc` |
 | --- | --- | --- |
-| Host | 红果内容适配、播放凭证解析、缓存、取消请求、配置持久化 | 直接操作浏览器 DOM |
-| Client | 侧栏/浮动播放器、选集、播放状态、Agent 状态联动 | 保存账号密码或任意执行远程网页脚本 |
+| 提供服务、Agent 工具或后台任务 | Host 插件 | `references/host-plugin.md`、`references/tool-design.md` |
+| 增加页面、面板或界面操作 | `templates/decoration/`，按需增加 Host 逻辑 | `references/ui-plugin.md`、`references/user-actions.md` |
+| 接入 MCP 或装配已有插件 | 配置型 bundle，MCP 从 `templates/mcp/` 起步 | `references/mcp-bundle.md`、`references/composition-reference.md` |
+| 为特定 Agent 增加工具、提示词或策略 | 通过 bundle 声明或覆写 Agent preset | `references/compositions.md` |
 
-DSH Web Client 包通常同时产出 Node loader 和浏览器 bundle。正式 bundle 的 `package.json` 需要声明：
+有运行时检查工具时，先用 `cordis_inspect_list` 找到扩展面，再用 `cordis_inspect_query` 核对用到的服务方法、事件及其分发方式、配置 schema。做 UI 时查 `Slots.listSubTree` 以及所选 Slot 的注册参数和组件 props。也可按目标安装版对应包的 README 和源码核对。
+
+## 2. 在工作区制作最小 bundle
+
+`package.json` 的 `dsh.bundle.patch` 指向包内的 `cordis.patch.yml`。patch 用 `insert` 添加 Loader 行，给每行配置唯一 `id`，用 `name` 指向插件包或导出的子路径。覆写已有行时先读原声明，匹配行的 `config` 会整体替换。
+
+纯 Host 插件的最小结构如下。将三个文件放在同一个包目录内。
+
+`package.json`
 
 ```json
 {
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    }
-  }
+  "name": "@local/my-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.js" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 }
 ```
 
-`cordis.patch.yml` 插入 Host 与 Client 插件行。安装时还需声明兼容的 `engines.dsh`，否则 DSH 会拒绝不匹配的 bundle。
+`cordis.patch.yml`
 
-## 侧栏与播放器
-
-DSH Desktop 的内置 Browser 使用 Electron `<webview>`，公开入口允许 Client 插件打开 URL：
-
-```ts
-ctx.sidebarRight.openTab('browser', {
-  params: { url: 'https://hongguoduanju.com/' },
-})
+```yaml
+- insert:
+    - id: my-plugin
+      name: '@local/my-plugin'
+      config: {}
 ```
 
-它适合承载官方网页和完成“是否能在 DSH 中打开视频”的验证，但当前公开接口不提供以下能力：
+`index.js`
 
-- 暂停或继续网页中的 `<video>`。
-- 读取网页当前分集、播放进度或媒体错误。
-- 自动点击外部网页的选集按钮。
-- 让插件代码任意执行 JavaScript。
-
-P1 测试脚本读取 guest WebContents 是 Electron 自动化测试机制，不属于可供普通插件依赖的扩展契约。因此，需要完整自动播放控制时，必须使用插件自己的播放器，并且先取得合法、可播放的媒体模型。
-
-## Agent 状态联动
-
-DSH 公开提供 Session 状态和 durable Session event：
-
-- `ctx.uiSession.sessionStatus` 包含 `running`、`pendingInteraction`、`completionUnread` 和 `completionFailed`。
-- `completionUnread` 只表示有未读完成，不直接代表任务成功。
-- 需要精确区分成功、失败、取消时，应读取 `turn/end` 等 Session 事件。
-- UI 输入通过 `followup()`，插件不应直接修改 Agent 循环。
-
-首版联动规则建议如下：
-
-1. 用户先明确启用观看模式和目标 Session。
-2. Agent `running` 时可以展开面板；首次有声播放仍遵守浏览器的用户手势策略。
-3. `pendingInteraction` 优先暂停或提醒。
-4. 用户手动暂停后，普通状态更新不得自动恢复。
-5. `turn/end` 后暂停或显示结果提醒；断连、未知状态和取消不得触发开播。
-6. Session 切换时保存当前进度，但不能把另一 Session 的状态误用于当前播放器。
-
-## 建议的插件结构
-
-```text
-src/
-  host/
-    plugin.ts             # Cordis Host 入口
-    provider/
-      contract.ts         # 内容源接口
-      official-web.ts     # 官方网页能力声明，只支持开放集
-      unavailable.ts      # 验证失败数据源的显式错误
-    playback-cache.ts     # 短期、按用户配置的受控缓存
-  client/
-    plugin.tsx            # Sidebar/float Client 入口
-    player-controller.ts  # play/pause/next 与竞争请求取消
-    panel.tsx             # 竖屏播放器、选集、错误和登录提示
-    agent-bridge.ts       # Session 状态映射，不直接控制 Agent
-  shared/
-    types.ts              # Host/Client 契约与状态枚举
+```js
+export function apply(ctx, config) {
+  // 在这里注册目标扩展点的能力。
+}
 ```
 
-建议的内容源契约至少区分：
+开发 UI 插件时，可以从 UI 装饰模板起步。下面以 PowerShell 为例，把 `$dshDocRoot` 改为 `dsh-doc` 副本路径，在工作区执行，并使用一个尚未创建的目标目录。
 
-- `catalog`：能否搜索和列出分集。
-- `playback`：能否取得播放模型。
-- `actual-playback`：用户环境中是否成功产生解码帧。
-- `collect-all`：是否支持目标中的完整分集范围。
+```powershell
+$dshDocRoot = 'C:\path\to\dsh-doc'
+$bundleDir = Join-Path (Get-Location) 'my-dsh-plugin'
+Copy-Item -LiteralPath (Join-Path $dshDocRoot 'templates/decoration') -Destination $bundleDir -Recurse
+Set-Location -LiteralPath $bundleDir
+```
 
-不能使用一个 `available: true` 同时表示上述四件事。
+- **UI 模板**使用同一包的一条 Loader 行加载 Host 入口。Client 由 `dsh.client`、`./client` export 和浏览器模块工厂加载。改包名时同步修改 `package.json`、patch 行的 `name` 和 Client 工厂的模块 `id`，再替换 Loader 行和 Slot 条目的示例 `id`。按所选 Slot 核对 `dsh.client.inject`。
+- **MCP 模板**可用同样方法复制 `templates/mcp/`。替换包名、Loader 行 `id`、`serverName`、传输方式及连接参数，保留对应已安装插件的包名。纯配置型 bundle 用 manifest 和 patch 装配已有插件。
+- **展示资源**在首次安装前补齐英文及目标语言的 `meta.title`、`meta.description` 和原创或可授权分发的图标。保留 `./locale/*.json`、`./icon` 与运行时 exports。使用 `meta.detail` 时，将详情文档及配图纳入打包清单。细节见 `references/host-plugin.md` 和 `references/plugin-details.md`。
 
-## 开发与验收顺序
+## 3. 实现主功能并检查入口
 
-| 阶段 | 交付物 | 通过条件 |
-| --- | --- | --- |
-| P1 数据源 | 官方网页、SDK 的可复现报告；不保存凭据 | 开放集与全集限制明确 |
-| P2 骨架 | 可安装 bundle、侧栏面板、测试视频、错误状态 | 安装、禁用、卸载后无残留资源 |
-| P3 播放器 | 自有 play/pause/next 控制器和分段错误 | 切集时旧请求不能覆盖新选择 |
-| P4 Agent 联动 | Session 状态适配和用户手动控制优先级 | 取消、断连、等待审批都不误播 |
-| P5 Windows 验收 | 缩放、全屏、重启、热重载、干净 profile 安装 | 只发布已验证的数据源能力 |
+1. Host 通过 `apply(ctx, config)` 或默认导出的服务类注册能力。用 `inject` 声明实际依赖的服务。用所属上下文的 `ctx.effect()`、`ctx.on()` 管理资源生命周期，给请求、连接和子进程提供取消或关闭逻辑。向其他上下文注册资源时，也在本插件卸载时执行清理。
+2. Client 用 `ctx.slots.inject()` 和 `ctx.slots.register()` 向选定的 Slot 注册组件，使用宿主提供的 React、主题 token 和 locale。采用 TS/TSX 时，先用目标版本对应的构建方式生成 Host 入口和 DSH 可加载的浏览器工厂，再让 `exports` 指向产物。
+3. UI 和 Agent 工具共享一项数据操作时，实现一个 Host 服务方法。UI 通过已核实的 Client 可调用入口访问它，例如通过 `ctx.remote.commands.execute()` 调用目标版本支持的 Session 命令。Agent 工具调用同一方法。两边都应显示或返回明确的失败原因。授权、确认等操作保留给用户。
+4. 有可配置项时定义 `Config` 并验证默认值。保存本插件设置用 `configEditor`，密钥用凭据服务。需要时明确配置变更是重启插件还是原位更新，并验证保存失败的行为。接口和配置生命周期见 `references/configuration.md`。
+5. 安装前检查 manifest、patch 和入口文件。对实际加载的 JavaScript 运行 `node --check <入口文件>`，确认 patch 的插件名和子路径都可解析，实际入口及资源均在包内。纯配置型 bundle 重点检查 patch 声明和目标插件的 Config schema。
 
-若 P1 的正式数据源仍未通过，P2 可以使用本地测试视频验证 UI，但不能把它包装成红果全集能力。
+## 4. 安装到开发 profile
 
-## 分发
+以插件目录为本地开发入口，由 DSH 插件管理器完成安装。
 
-开发时可先用绝对路径的本地 loader 配置和 `--patch` overlay 验证插件。正式分发需要：
+- **Desktop** 打开 **Plugins → Add plugin**，选择 bundle 目录。
+- **工具调用** 使用 `plugin_manager` 的 `install_bundle`，将 `target` 设为 bundle 目录的绝对路径。只有用户明确批准已列出的待执行构建脚本时，才传入 `approvedBuilds`。
 
-- 构建后的 `lib/` 产物。
-- `package.json` 中的 `dsh.bundle`、资源 exports 和 `engines.dsh`。
-- `cordis.patch.yml`。
-- 在全新 profile 中测试 `dsh plugin add`。
-- 验证从 Git 安装时是否需要 `prepare` 脚本与用户手动允许 build；更稳妥的方式是发布包含产物的 npm 包或 `.tgz`。
+从安装结果的 `application`、`warnings` 和插件行判断是否生效。`applied` 后打开新 Session 验证功能。`restart-required` 时重启后复验。`overridden` 时核对生效的配置层。`failed` 时按返回的诊断修复。替换已安装的包后重启 DSH，再确认新入口或新行为已加载。
 
-Git 安装会执行信任的插件构建脚本。发布说明必须明确来源、版本和构建权限，用户也应只安装固定版本的受信代码。
+使用 **Plugins** 页面或运行时检查工具确认注册状态。需要管理现有安装时，可通过 `list_plugins` 和 `list_bundles` 获取准确标识，再用 `set_plugin`、`set_bundle` 或 `remove_bundle` 操作。
 
-## 安全边界
+## 5. 验证实际功能和生命周期
 
-- 不读取或保存红果账号密码、短信验证码和扫码票据。
-- 匿名设备档案放在用户私有目录，不提交 Git，不写日志。
-- 探测脚本不保存签名媒体 URL、Cookie 和内容密钥。
-- 设置请求并发、超时、重试和设备轮换上限。
-- 不绕过 DRM；受保护流必须先有合法解密与播放方案。
-- 与数据源相关的能力由配置显式开启，失败时展示可理解的错误，不伪装成可播放。
+| 检查项 | 操作和通过条件 |
+| --- | --- |
+| 功能 | 在新 Session 从实际入口触发主流程。UI 插件打开对应 Slot 并操作，工具插件调用已注册的工具，MCP bundle 调用一个该服务暴露的工具，preset bundle 用目标 preset 创建 Session。结果与预期一致。 |
+| 错误与权限 | 用适用的无效配置、依赖不可用、调用失败或取消场景验证错误反馈。UI 和 Agent 工具共享操作时，核对它们的数据结果和失败语义一致，并验证需要用户确认的操作由用户完成。 |
+| UI 与展示 | 在已运行的 DSH 中检查浅色、深色和相关尺寸下的主流程，确认面板可发现、反馈清楚、控制台无 Slot 渲染异常，Plugins 页的标题、描述、图标和详情正确。 |
+| 停用与恢复 | 从管理器禁用、再启用、重启和卸载。每一步观察入口和功能状态。停用、卸载后，面板及能力按预期移除，请求、监听等资源被清理。重新启用后仅有一份有效注册。 |
+
+记录 DSH 版本、profile、bundle 版本、复现步骤、预期和实际结果。分别记录安装结果、运行时注册、功能及视觉验证。页面或面板的交付检查见 `references/verification.md`。
+
+## 6. 打包并验证分发产物
+
+若交付 tarball 或发布到包仓库，在 bundle 根目录构建后运行 `npm pack --dry-run`。核对实际文件清单包含 patch、所有入口和运行时资源，以及包内声明的 locale、图标和详情资源。按目标 DSH 的兼容要求填写 `engines.dsh`，并在声明支持的版本上测试。
+
+运行 `npm pack` 生成 `.tgz`。按照目标分发方式，在干净的测试 profile 安装实际交付的包，再执行主流程和卸载验收。本地目录安装会链接工作区，打包验收必须使用分发产物。记录安装方式、bundle 版本和已验证的 DSH 版本。
+
+## 7. 升级和回退
+
+升级 DSH 时，记录原版本和目标版本，按 `references/upgrading.md` 查阅中间版本的迁移指南，并核对插件用到的包导出、patch、Config、服务、事件、Slot 和持久化数据。升级插件时保留上一版可安装产物，在测试 profile 用旧配置和旧数据验证迁移。若需回退，通过插件管理器恢复上一版并按需恢复配置和数据备份，再用新 Session 验证主流程。

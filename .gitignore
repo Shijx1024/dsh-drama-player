@@ -6,6 +6,4 @@ dist/
 .env.*
 !.env.example
 *.log
-anonymous.json
-playwright-report/
-test-results/
+/ref/

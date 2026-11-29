@@ -1,19 +1,32 @@
 {
   "name": "dsh-plugin-djplayer",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
-  "description": "DeepSeek Harness short-drama plugin: phase-one feasibility probes",
-  "license": "GPL-3.0",
+  "description": "A video player for the DeepSeek Harness right sidebar",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22", "dsh": "0.2.2-rc.5" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "src/upstream.js", "dist", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-connection"]
+    }
+  },
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "probe:web": "node scripts/probe-web.mjs",
-    "probe:desktop": "node scripts/probe-desktop.mjs",
-    "probe:sdk": "node scripts/probe-sdk.mjs"
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
-    "openhongguo": "0.4.1",
-    "playwright-core": "1.65.1"
+    "esbuild": "0.25.12",
+    "hls.js": "1.6.19"
   }
 }
