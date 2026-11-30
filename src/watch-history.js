@@ -55,16 +55,28 @@ export function readWatchHistory() {
   return accessHistory()
 }
 
-export function saveWatchProgress(revision, entry) {
+export function saveWatchProgress(stamp, entry) {
   return accessHistory(history => {
-    if (history.revision !== revision) return history
     const key = episodeKey(entry)
+    if (history.revision !== stamp.revision || (history.removals?.[key] ?? 0) !== stamp.entryRevision) return history
     const existing = history.entries.find(item => episodeKey(item) === key)
     if (existing && existing.updatedAt > entry.updatedAt) return history
     return {
-      revision,
+      ...history,
       entries: [entry, ...history.entries.filter(item => episodeKey(item) !== key)]
         .sort((a, b) => b.updatedAt - a.updatedAt),
+    }
+  })
+}
+
+export function removeWatchEntry(entry) {
+  const key = episodeKey(entry)
+  return accessHistory(history => {
+    const entries = history.entries.filter(item => episodeKey(item) !== key)
+    if (entries.length === history.entries.length) return history
+    return {
+      ...history, entries,
+      removals: { ...history.removals, [key]: (history.removals?.[key] ?? 0) + 1 },
     }
   })
 }
@@ -77,8 +89,21 @@ export function watchPercentage(entry) {
   return Math.floor(100 * (entry.seconds / entry.duration))
 }
 
+export function groupWatchHistory(entries) {
+  const groups = new Map()
+  for (const entry of entries) {
+    const key = JSON.stringify([entry.sourceId, entry.itemId])
+    if (!groups.has(key)) groups.set(key, { key, entries: [] })
+    groups.get(key).entries.push(entry)
+  }
+  return Array.from(groups.values())
+}
+
 export function trackWatchProgress(source, setSaveFailed) {
-  const revision = readWatchHistory().then(history => history.revision, () => { setSaveFailed(true); return null })
+  const key = episodeKey(source)
+  const stamp = readWatchHistory().then(history => ({
+    revision: history.revision, entryRevision: history.removals?.[key] ?? 0,
+  }), () => { setSaveFailed(true); return null })
   let lastSave
   return (video, preview, force) => {
     const { currentTime, duration, ended } = video
@@ -88,10 +113,10 @@ export function trackWatchProgress(source, setSaveFailed) {
     if (lastSave && ((lastSave.seconds === seconds && lastSave.duration === duration)
         || (!force && updatedAt - lastSave.updatedAt < 5000))) return
 
-    const { sourceId, itemId, title, episodeId, episodeNumber, episodic } = source
-    const entry = { sourceId, itemId, title, episodeId, episodeNumber, episodic, seconds, duration, preview, updatedAt }
+    const { sourceId, itemId, title, episodeId, episodeNumber, episodic, sourceName } = source
+    const entry = { sourceId, itemId, title, episodeId, episodeNumber, episodic, sourceName, seconds, duration, preview, updatedAt }
     lastSave = entry
-    void revision.then(async value => {
+    void stamp.then(async value => {
       if (value === null) return
       await saveWatchProgress(value, entry)
       setSaveFailed(false)

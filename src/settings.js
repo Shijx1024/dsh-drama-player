@@ -3,7 +3,7 @@ import { httpAddress } from './sources.js'
 const storageKey = 'djplayer.settings.v1'
 export const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2]
 const defaults = {
-  huangguoEnabled: true, jsonEnabled: false, jsonCatalog: null,
+  huangguoEnabled: true, customSources: [],
   autoNext: true, volume: 0.8, muted: false, speed: 1,
 }
 
@@ -17,14 +17,21 @@ function readSettings() {
     return defaults
   }
   if (!saved || typeof saved !== 'object') return defaults
-  const stored = saved.jsonCatalog
-  const address = httpAddress(stored?.url)
-  const jsonCatalog = address && typeof stored.id === 'string' && stored.id.startsWith('json:')
-    ? { id: stored.id, url: address.href } : null
+  const catalogs = Array.isArray(saved.customSources) ? saved.customSources
+    : saved.jsonCatalog ? [{ ...saved.jsonCatalog, enabled: saved.jsonEnabled === true }] : []
+  const ids = new Set()
+  const customSources = catalogs.flatMap(catalog => {
+    const address = httpAddress(catalog?.url)
+    if (!address || typeof catalog.id !== 'string' || !catalog.id.startsWith('json:') || ids.has(catalog.id)) return []
+    ids.add(catalog.id)
+    return [{
+      id: catalog.id, url: address.href, enabled: catalog.enabled === true,
+      name: typeof catalog.name === 'string' ? catalog.name.trim().slice(0, 60) : '',
+    }]
+  })
   return {
     huangguoEnabled: saved.huangguoEnabled !== false,
-    jsonCatalog,
-    jsonEnabled: Boolean(jsonCatalog && saved.jsonEnabled === true),
+    customSources,
     autoNext: saved.autoNext !== false,
     volume: Number.isFinite(saved.volume) && saved.volume >= 0 && saved.volume <= 1 ? saved.volume : defaults.volume,
     muted: saved.muted === true,
@@ -37,7 +44,8 @@ export function createSettings() {
   const listeners = new Set()
 
   function publish(next) {
-    current = next
+    current = JSON.stringify(next.customSources) === JSON.stringify(current.customSources)
+      ? { ...next, customSources: current.customSources } : next
     for (const listener of listeners) listener()
   }
 
@@ -48,7 +56,8 @@ export function createSettings() {
       return () => listeners.delete(listener)
     },
     change(fields) {
-      const next = { ...readSettings(), ...fields }
+      const latest = readSettings()
+      const next = { ...latest, ...(typeof fields === 'function' ? fields(latest) : fields) }
       localStorage.setItem(storageKey, JSON.stringify(next))
       publish(next)
     },

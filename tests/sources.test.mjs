@@ -80,6 +80,13 @@ test('the JSON source rejects ambiguous keys or unsafe media URLs', async () => 
   }
 })
 
+test('catalog validation locates the invalid field without returning the media URL', async () => {
+  const bad = { id: 'unit', title: 'Unit', episodes: [{ id: 'part1', number: 1, url: 'file:///private/lesson' }] }
+  const source = jsonSource({ id: 'json:sample', url: address },
+    async () => Response.json({ version: 1, items: [fixture.items[0], bad] }))
+  await assert.rejects(source.list(options, signal), { message: 'jsonFormat', field: 'items[1].episodes[0].url' })
+})
+
 test('the Huangguo adapter normalizes episodes and forwards search and playback', async () => {
   const calls = []
   const adapter = huangguoSource(async payload => {

@@ -4,6 +4,14 @@ export function episodeKey({ sourceId, itemId, episodeId }) {
   return JSON.stringify([sourceId, itemId, episodeId])
 }
 
+export function catalogName(source, t) {
+  return source.name || t(source.label)
+}
+
+export function historySourceName(entry, sourceNames, t) {
+  return sourceNames.get(entry.sourceId) || entry.sourceName || t(entry.sourceId === huangguoId ? 'huangguoSource' : 'jsonSource')
+}
+
 export function huangguoSource(request) {
   return {
     id: huangguoId,
@@ -41,36 +49,46 @@ function title(value) {
   return typeof value === 'string' ? value.trim().slice(0, 160) : ''
 }
 
-function catalogMedia(entry, base) {
+function formatError(field) {
+  return Object.assign(new Error('jsonFormat'), { field })
+}
+
+function catalogMedia(entry, base, field) {
   const url = httpAddress(entry?.url, base)
   const { type } = entry ?? {}
-  if (!url || (type !== undefined && type !== 'hls' && type !== 'video')) throw new Error('jsonFormat')
+  if (!url) throw formatError(field + '.url')
+  if (type !== undefined && type !== 'hls' && type !== 'video') throw formatError(field + '.type')
   return { url: url.href, kind: type ?? (/\.m3u8$/i.test(url.pathname) ? 'hls' : 'video') }
 }
 
 function parseCatalog(data, base) {
-  if (data?.version !== 1 || !Array.isArray(data.items)) throw new Error('jsonFormat')
+  if (data?.version !== 1) throw formatError('version')
+  if (!Array.isArray(data.items)) throw formatError('items')
   const entries = new Map()
-  for (const item of data.items) {
+  for (const [index, item] of data.items.entries()) {
+    const field = 'items[' + index + ']'
     const name = title(item?.title)
-    if (!identifier(item?.id) || !name || entries.has(item.id)) throw new Error('jsonFormat')
+    if (!identifier(item?.id) || entries.has(item.id)) throw formatError(field + '.id')
+    if (!name) throw formatError(field + '.title')
     const episodic = item.episodes !== undefined
     const episodes = new Map()
     if (episodic) {
-      if (!Array.isArray(item.episodes) || !item.episodes.length || item.url !== undefined) throw new Error('jsonFormat')
+      if (!Array.isArray(item.episodes) || !item.episodes.length) throw formatError(field + '.episodes')
+      if (item.url !== undefined) throw formatError(field + '.url')
       const numbers = new Set()
-      for (const episode of item.episodes) {
-        if (!identifier(episode?.id) || episodes.has(episode.id)
-            || !Number.isSafeInteger(episode.number) || episode.number < 1 || numbers.has(episode.number)) {
-          throw new Error('jsonFormat')
+      for (const [episodeIndex, episode] of item.episodes.entries()) {
+        const episodeField = field + '.episodes[' + episodeIndex + ']'
+        if (!identifier(episode?.id) || episodes.has(episode.id)) throw formatError(episodeField + '.id')
+        if (!Number.isSafeInteger(episode.number) || episode.number < 1 || numbers.has(episode.number)) {
+          throw formatError(episodeField + '.number')
         }
         numbers.add(episode.number)
         episodes.set(episode.id, {
-          id: episode.id, number: episode.number, title: title(episode.title), media: catalogMedia(episode, base),
+          id: episode.id, number: episode.number, title: title(episode.title), media: catalogMedia(episode, base, episodeField),
         })
       }
     } else {
-      episodes.set('video', { id: 'video', number: null, title: '', media: catalogMedia(item, base) })
+      episodes.set('video', { id: 'video', number: null, title: '', media: catalogMedia(item, base, field) })
     }
     const hasCover = item.cover != null && (typeof item.cover !== 'string' || item.cover.trim() !== '')
     entries.set(item.id, {
@@ -84,7 +102,7 @@ function parseCatalog(data, base) {
   return entries
 }
 
-export function jsonSource({ id, url }, fetchCatalog = fetch) {
+export function jsonSource({ id, url, name }, fetchCatalog = fetch) {
   let catalog
 
   async function load(signal, refresh) {
@@ -113,6 +131,8 @@ export function jsonSource({ id, url }, fetchCatalog = fetch) {
 
   return {
     id,
+    url,
+    name,
     label: 'jsonSource',
     async list({ page, query, refresh }, signal) {
       const keyword = query.toLocaleLowerCase()

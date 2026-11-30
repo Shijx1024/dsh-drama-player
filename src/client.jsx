@@ -9,7 +9,7 @@ import { NextEpisode } from './next-episode.js'
 import { requestSource } from './source-connection.js'
 import { SourceSettings } from './source-settings.jsx'
 import { createSettings } from './settings.js'
-import { episodeKey, huangguoId, huangguoSource, jsonSource } from './sources.js'
+import { episodeKey, huangguoSource, jsonSource } from './sources.js'
 import { en, zh } from './strings.js'
 import { turnCompletionKey } from './turn-completion.js'
 import { readWatchHistory } from './watch-history.js'
@@ -59,9 +59,12 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
   const [settingsError, setSettingsError] = useState('')
   const [selection, setSelection] = useState(null)
   const settings = useSyncExternalStore(store.subscribe, store.snapshot)
-  const { autoNext, volume, muted, speed, huangguoEnabled, jsonEnabled, jsonCatalog } = settings
-  const custom = useMemo(() => jsonCatalog && jsonSource(jsonCatalog), [jsonCatalog?.id, jsonCatalog?.url])
-  const sources = [huangguoEnabled && builtIn, jsonEnabled && custom].filter(Boolean)
+  const { autoNext, volume, muted, speed, huangguoEnabled, customSources } = settings
+  const sources = useMemo(() => [
+    ...(huangguoEnabled ? [builtIn] : []),
+    ...customSources.filter(item => item.enabled).map(item => jsonSource(item)),
+  ], [huangguoEnabled, builtIn, customSources])
+  const sourceNames = new Map(customSources.map(item => [item.id, item.name]))
   const catalogSource = sources.find(item => item.id === catalogId)
   const historyBack = historyOrigin === 'catalog' && catalogSource ? 'catalog' : 'sources'
 
@@ -78,7 +81,7 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
     && sources.some(item => item.id === entry.sourceId))
 
   useEffect(() => () => preparation.clear(), [preparation])
-  useEffect(() => () => resumeRequest.current?.abort(), [])
+  useEffect(() => () => resumeRequest.current?.controller.abort(), [])
   useEffect(() => {
     if (!browseActive || (view !== 'sources' && view !== 'catalog')) return
     const controller = new AbortController()
@@ -106,13 +109,15 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
   }, [watching, selection])
 
   useLayoutEffect(() => {
-    if (!tab.visible) cancelResume()
-    if (provider && !sources.some(item => item.id === provider.id)) {
+    const request = resumeRequest.current
+    const isAvailable = adapter => sources.some(item => item.id === adapter.id && item.url === adapter.url)
+    if (!tab.visible || (request && !isAvailable(request.adapter))) cancelResume()
+    if (provider && !isAvailable(provider)) {
       preparation.clear()
       setWatching(false)
       setSelection(null)
     }
-  }, [tab.visible, provider, huangguoEnabled, jsonEnabled, custom, preparation])
+  }, [tab.visible, provider, sources, preparation])
 
   useLayoutEffect(() => {
     if (!catalogSource && view === 'catalog') {
@@ -122,7 +127,7 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
   }, [catalogSource, view])
 
   function cancelResume() {
-    resumeRequest.current?.abort()
+    resumeRequest.current?.controller.abort()
     resumeRequest.current = null
     setConsentEntry(null)
     setResumeBusy(false)
@@ -166,7 +171,7 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
     cancelResume()
     const target = {
       kind: 'catalog', sourceId: adapter.id, itemId: show.id, episodeId: episode.id, episodeNumber: episode.number,
-      episodic: show.episodic, title: show.title, episodeTitle: episode.title,
+      episodic: show.episodic, title: show.title, episodeTitle: episode.title, sourceName: adapter.name,
     }
     const sameEpisode = source?.kind === 'catalog' && episodeKey(source) === episodeKey(target)
     if (resume || !sameEpisode) {
@@ -193,7 +198,7 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
       return
     }
     const controller = new AbortController()
-    resumeRequest.current = controller
+    resumeRequest.current = { controller, adapter }
     setResumeBusy(true)
     try {
       const entries = await adapter.episodes(entry.itemId, controller.signal)
@@ -204,7 +209,7 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
     } catch (error) {
       if (!controller.signal.aborted) setResumeError(error.message)
     } finally {
-      if (resumeRequest.current === controller) {
+      if (resumeRequest.current?.controller === controller) {
         resumeRequest.current = null
         setResumeBusy(false)
       }
@@ -217,9 +222,10 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
       <div className="djp-browse" hidden={watching}>
         <SourceHome t={t} sources={sources} returnSource={returnSource}
           active={browseActive && view === 'sources' && !consentEntry} hidden={view !== 'sources' || Boolean(consentEntry)}
-          continuation={continuation} onContinue={resumeEntry} resumeBusy={resumeBusy} resumeError={resumeError}
+          continuation={continuation} sourceNames={sourceNames} onContinue={resumeEntry} resumeBusy={resumeBusy} resumeError={resumeError}
           onOpen={openSource} onHistory={openHistory} onSettings={() => browse('settings')} />
-        {catalogSource && <Catalog key={catalogSource.id} t={t} active={browseActive && view === 'catalog' && !consentEntry}
+        {catalogSource && <Catalog key={JSON.stringify([catalogSource.id, catalogSource.url])}
+          t={t} active={browseActive && view === 'catalog' && !consentEntry}
           hidden={view !== 'catalog' || Boolean(consentEntry)}
           source={catalogSource} allowed={!catalogSource.requiresConsent || sourceAllowed}
           history={history} onBack={returnToSources} onAccept={() => setSourceAllowed(true)}
@@ -228,12 +234,13 @@ function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
         {view === 'history' && <div className="djp-history-view" hidden={Boolean(consentEntry)}>
           <WatchHistory t={t} active={browseActive && !consentEntry}
             saveFailed={historySaveFailed} opening={resumeBusy} resumeError={resumeError}
-            onCleared={() => { setHistorySaveFailed(false); setHistory([]) }} onBack={() => browse(historyBack)}
+            sourceNames={sourceNames} onChange={entries => { setHistorySaveFailed(false); setHistory(entries) }}
+            onBack={() => browse(historyBack)}
             backLabel={historyBack === 'sources' ? 'sourcesBack' : 'sourceBack'}
             onResume={resumeEntry} />
         </div>}
         {view === 'settings' && <SourceSettings settings={settings} onBack={() => browse('sources')}
-          onSave={fields => { store.change(fields); browse('sources') }} t={t} />}
+          onSave={store.change} t={t} />}
         {consentEntry && <SourceAccess t={t} continueLabel={t('historySourceEnter')} onCancel={cancelResume} onAccept={() => {
           setSourceAllowed(true)
           void resumeEntry(consentEntry, true)
