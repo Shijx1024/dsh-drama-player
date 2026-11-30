@@ -1,8 +1,7 @@
 // Playback controls adapted from HGhub's PlayerControls.tsx (revision 1d6cc47).
 import React, { useEffect, useId, useRef } from 'react'
 import { ICheck, IMore, ISpeed } from './hghub-icons.jsx'
-
-const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2]
+import { speeds } from './settings.js'
 
 export function IconButton({ label, shortcut, children, ...props }) {
   return (

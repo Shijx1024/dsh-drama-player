@@ -16,10 +16,10 @@ export function createPlayerMedia(source, speculative) {
 }
 
 export function MediaPlayer({
-  player, playback, fullscreenArea, source, resume, intentAt, retryState, historyOpen, setHistorySaveFailed,
+  player, playback, fullscreenArea, source, resume, intentAt, retryState, backLabel, setHistorySaveFailed, settingsError,
   episodes, previousEpisode, nextEpisode, preparation, watching, tabVisible, autoNext, setAutoNext,
   volume, muted, speed, setVolume, setMuted, setSpeed,
-  onBrowse, onEpisode, onPrevious, onNext, onRetry, requestSource, t,
+  onBrowse, onEpisode, onPrevious, onNext, onRetry, resolveMedia, t,
 }) {
   const videoRef = useRef(null)
   const videoMount = useRef(null)
@@ -88,16 +88,16 @@ export function MediaPlayer({
     const timing = startPlaybackTiming(intentAt)
     let session, frame
     timing('selection')
-    if (source.kind === 'upstream') saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
+    if (source.kind === 'catalog') saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
 
     async function open() {
       try {
-        if (source.kind === 'upstream') {
-          session = await preparation.take(source.seriesId, source.episode, signal)
+        if (source.kind === 'catalog') {
+          session = await preparation.take(source, signal)
           if (session) timing('prepared-hit')
           else if (!signal.aborted) {
             const started = performance.now()
-            const resolved = await requestSource({ operation: 'play', id: source.seriesId, episode: source.episode }, signal)
+            const resolved = await resolveMedia(source, signal, Boolean(retryState))
             if (signal.aborted) return
             timing('address-ready', started)
             session = createPlayerMedia(resolved)
@@ -143,7 +143,7 @@ export function MediaPlayer({
       if (video.error) handlers.current.events.error(video)
     }
 
-    if (source.kind === 'upstream') session = preparation.takeReady(source.seriesId, source.episode)
+    if (source.kind === 'catalog') session = preparation.takeReady(source)
     if (session) {
       timing('prepared-hit')
       mountMedia()
@@ -157,7 +157,7 @@ export function MediaPlayer({
       if (frame !== undefined) session.video.cancelVideoFrameCallback(frame)
       session?.dispose()
     }
-  }, [source, intentAt, requestSource, preparation])
+  }, [source, intentAt, resolveMedia, preparation, retryState])
   useEffect(() => { if (videoRef.current) videoRef.current.volume = volume }, [volume])
   useEffect(() => { if (videoRef.current) videoRef.current.muted = muted }, [muted])
   useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = speed }, [speed])
@@ -246,7 +246,7 @@ export function MediaPlayer({
   }
 
   const playing = phase === 'playing' || phase === 'starting' || phase === 'buffering'
-  const hasEpisodes = episodes.length > 0
+  const hasEpisodes = source.episodic && episodes.length > 0
   const isMuted = muted || volume === 0
 
   function toggle() {
@@ -276,7 +276,6 @@ export function MediaPlayer({
   function mute() {
     if (volume === 0) {
       setVolume(0.8)
-      setMuted(false)
     } else {
       setMuted(!muted)
     }
@@ -323,7 +322,7 @@ export function MediaPlayer({
         || video.paused || video.ended || video.seeking || video.readyState < 3 || failed.current) return
     const buffer = nextEpisodeBufferState(video)
     if (buffer === 'ready') {
-      preparation.offer(source.seriesId, nextEpisode.number)
+      preparation.offer({ sourceId: source.sourceId, itemId: source.itemId, episodeId: nextEpisode.id })
     } else if (buffer === 'low') {
       preparation.stopWarmup()
     }
@@ -344,7 +343,7 @@ export function MediaPlayer({
     if (video && !video.error) updateCheckpoint(video)
     failed.current = true
     const recoverable = nativeNetwork || requiresFreshMedia(status)
-    if (source.kind === 'upstream' && recoverable && visibleRef.current && !retryState?.automatic) {
+    if (source.kind === 'catalog' && recoverable && visibleRef.current && !retryState?.automatic) {
       retry(true)
     } else {
       preparation.clear()
@@ -463,15 +462,15 @@ export function MediaPlayer({
         <div ref={videoMount} className="djp-video-mount" data-settling={swipe.settling || undefined}
           style={swipe.offset || swipe.settling ? { transform: 'translateY(' + swipe.offset + 'px)' } : undefined} />
         <header className="djp-watch-head">
-          <IconButton label={t(historyOpen ? 'historyBack' : hasEpisodes ? 'episodeBack' : 'sourceBack')} onClick={async () => {
+          <IconButton label={t(backLabel)} onClick={async () => {
             if (fullscreen) await toggleFullscreen()
             recordProgress(videoRef.current, true)
             onBrowse()
           }}><IBack size={23} /></IconButton>
-          <span>{hasEpisodes ? t('episodeLabel').replace('{number}', source.episode) : t('debugTitle')}</span>
+          <span>{hasEpisodes ? t('episodeLabel').replace('{number}', source.episodeNumber) : t(source.kind === 'file' ? 'debugTitle' : 'player')}</span>
           <PlaybackOptions open={options} setOpen={setOptions}
             speed={speed} volume={muted ? 0 : volume} autoNext={autoNext} hasEpisodes={hasEpisodes}
-            onRate={setSpeed} onVolume={value => { setVolume(value); setMuted(false) }} onAutoNext={setAutoNext} t={t}
+            onRate={setSpeed} onVolume={setVolume} onAutoNext={setAutoNext} t={t}
           />
         </header>
         {!failure && phase !== 'loading' && (
@@ -503,7 +502,7 @@ export function MediaPlayer({
         <footer className="djp-watch-foot">
           <div className="djp-watch-info">
             <div className="djp-playing-title">
-              {controlError && <p className="djp-control-error" role="status">{t(controlError)}</p>}
+              {(controlError || settingsError) && <p className="djp-control-error" role="status">{t(controlError || settingsError)}</p>}
               {preview && <span className="djp-preview">{t('sourcePreview')}</span>}
               <h2 title={source.title}>{source.title}</h2>
               {source.episodeTitle && <p title={source.episodeTitle}>{source.episodeTitle}</p>}
@@ -544,7 +543,7 @@ export function MediaPlayer({
             <IconButton label={t('close')} onClick={closeSheet}><IClose size={21} /></IconButton>
           </header>
           <div ref={episodeGrid} className="djp-sheet-grid">
-            <EpisodeList episodes={episodes} current={source.episode} onSelect={episode => {
+            <EpisodeList episodes={episodes} current={source.episodeId} onSelect={episode => {
               closeSheet()
               onEpisode(episode)
             }} t={t} />

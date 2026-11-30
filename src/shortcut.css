@@ -1,0 +1,26 @@
+.djp-shortcut {
+  appearance: none;
+  display: block;
+  inline-size: max-content;
+  min-height: 28px;
+  margin-inline-start: max(16px, calc((100% - var(--dsh-chat-content-width)) / 2));
+  padding: 3px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.djp-shortcut:hover {
+  background: var(--dsw-alias-interactive-bg-hover-solid);
+  color: var(--dsw-alias-label-primary);
+}
+
+.djp-shortcut:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}

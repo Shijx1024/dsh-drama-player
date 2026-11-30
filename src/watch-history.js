@@ -1,3 +1,5 @@
+import { episodeKey, huangguoId } from './sources.js'
+
 const storeName = 'history'
 const stateKey = 'state'
 const emptyHistory = { revision: 0, entries: [] }
@@ -5,8 +7,23 @@ let database
 
 function openHistory() {
   database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('dsh-plugin-djplayer', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName)
+    const request = indexedDB.open('dsh-plugin-djplayer', 2)
+    request.onupgradeneeded = event => {
+      if (event.oldVersion === 0) {
+        request.result.createObjectStore(storeName)
+      } else {
+        const store = request.transaction.objectStore(storeName)
+        const stored = store.get(stateKey)
+        stored.onsuccess = () => {
+          const history = stored.result
+          if (!history) return
+          const entries = history.entries.map(({ seriesId, episode, ...entry }) => ({
+            ...entry, sourceId: huangguoId, itemId: seriesId, episodeId: episode, episodeNumber: episode, episodic: true,
+          }))
+          store.put({ ...history, entries }, stateKey)
+        }
+      }
+    }
     request.onsuccess = () => {
       const db = request.result
       db.onversionchange = () => { db.close(); database = undefined }
@@ -41,11 +58,12 @@ export function readWatchHistory() {
 export function saveWatchProgress(revision, entry) {
   return accessHistory(history => {
     if (history.revision !== revision) return history
-    const existing = history.entries.find(item => item.seriesId === entry.seriesId)
+    const key = episodeKey(entry)
+    const existing = history.entries.find(item => episodeKey(item) === key)
     if (existing && existing.updatedAt > entry.updatedAt) return history
     return {
       revision,
-      entries: [entry, ...history.entries.filter(item => item.seriesId !== entry.seriesId)]
+      entries: [entry, ...history.entries.filter(item => episodeKey(item) !== key)]
         .sort((a, b) => b.updatedAt - a.updatedAt),
     }
   })
@@ -70,7 +88,8 @@ export function trackWatchProgress(source, setSaveFailed) {
     if (lastSave && ((lastSave.seconds === seconds && lastSave.duration === duration)
         || (!force && updatedAt - lastSave.updatedAt < 5000))) return
 
-    const entry = { seriesId: source.seriesId, title: source.title, episode: source.episode, seconds, duration, preview, updatedAt }
+    const { sourceId, itemId, title, episodeId, episodeNumber, episodic } = source
+    const entry = { sourceId, itemId, title, episodeId, episodeNumber, episodic, seconds, duration, preview, updatedAt }
     lastSave = entry
     void revision.then(async value => {
       if (value === null) return

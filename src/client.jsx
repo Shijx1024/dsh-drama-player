@@ -1,17 +1,22 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import styles from './client.css'
-import { Catalog } from './catalog.jsx'
+import shortcutStyles from './shortcut.css'
+import { Catalog, SourceAccess, SourceHome } from './catalog.jsx'
 import { WatchHistory } from './history.jsx'
 import { localSource } from './media.js'
 import { createPlayerMedia, MediaPlayer } from './player.jsx'
 import { NextEpisode } from './next-episode.js'
 import { requestSource } from './source-connection.js'
+import { SourceSettings } from './source-settings.jsx'
+import { createSettings } from './settings.js'
+import { episodeKey, huangguoId, huangguoSource, jsonSource } from './sources.js'
 import { en, zh } from './strings.js'
 import { turnCompletionKey } from './turn-completion.js'
+import { readWatchHistory } from './watch-history.js'
 
 const namespace = 'djplayer'
 const tabId = 'dsh-plugin-djplayer'
-export const inject = ['slots', 'locale', 'sidebarRightTabs', 'connection']
+export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'connection']
 
 function DebugVideo({ onPlay, t }) {
   const [invalid, setInvalid] = useState(false)
@@ -32,32 +37,57 @@ function DebugVideo({ onPlay, t }) {
   )
 }
 
-function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
+function PlayerTab({ useTabInfo, useProjection, builtIn, store, t }) {
   const { tab } = useTabInfo()
   const completedTurn = useProjection(turnCompletionKey)
   const lastCompletion = useRef(completedTurn)
   const player = useRef(null)
   const playback = useRef(null)
   const fullscreenArea = useRef(null)
+  const resumeRequest = useRef(null)
   const [watching, setWatching] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
+  const [view, setView] = useState('sources')
+  const [catalogId, setCatalogId] = useState(null)
+  const [returnSource, setReturnSource] = useState(null)
+  const [historyOrigin, setHistoryOrigin] = useState('sources')
+  const [history, setHistory] = useState([])
   const [historySaveFailed, setHistorySaveFailed] = useState(false)
   const [sourceAllowed, setSourceAllowed] = useState(false)
-  const [series, setSeries] = useState(null)
-  const [episodes, setEpisodes] = useState([])
+  const [consentEntry, setConsentEntry] = useState(null)
+  const [resumeBusy, setResumeBusy] = useState(false)
+  const [resumeError, setResumeError] = useState('')
+  const [settingsError, setSettingsError] = useState('')
   const [selection, setSelection] = useState(null)
-  const [autoNext, setAutoNext] = useState(true)
-  const [volume, setVolume] = useState(0.8)
-  const [muted, setMuted] = useState(false)
-  const [speed, setSpeed] = useState(1)
-  const preparation = useMemo(() => new NextEpisode(requestSource, createPlayerMedia), [requestSource])
+  const settings = useSyncExternalStore(store.subscribe, store.snapshot)
+  const { autoNext, volume, muted, speed, huangguoEnabled, jsonEnabled, jsonCatalog } = settings
+  const custom = useMemo(() => jsonCatalog && jsonSource(jsonCatalog), [jsonCatalog?.id, jsonCatalog?.url])
+  const sources = [huangguoEnabled && builtIn, jsonEnabled && custom].filter(Boolean)
+  const catalogSource = sources.find(item => item.id === catalogId)
+  const historyBack = historyOrigin === 'catalog' && catalogSource ? 'catalog' : 'sources'
 
   const source = selection?.source
-  const index = source?.kind === 'upstream' ? episodes.findIndex(episode => episode.number === source.episode) : -1
+  const provider = selection?.provider
+  const resolveMedia = useCallback((entry, signal, refresh) => provider.resolve(entry, signal, refresh), [provider])
+  const preparation = useMemo(() => new NextEpisode(resolveMedia, createPlayerMedia), [resolveMedia])
+  const episodes = selection?.episodes ?? []
+  const index = source?.kind === 'catalog' ? episodes.findIndex(episode => episode.id === source.episodeId) : -1
   const nextEpisode = index >= 0 ? episodes[index + 1] : undefined
   const previousEpisode = episodes[index - 1]
+  const browseActive = tab.visible && !watching
+  const continuation = history.find(entry => entry.seconds > 0 && entry.seconds < entry.duration
+    && sources.some(item => item.id === entry.sourceId))
 
   useEffect(() => () => preparation.clear(), [preparation])
+  useEffect(() => () => resumeRequest.current?.abort(), [])
+  useEffect(() => {
+    if (!browseActive || (view !== 'sources' && view !== 'catalog')) return
+    const controller = new AbortController()
+    readWatchHistory().then(
+      result => { if (!controller.signal.aborted) setHistory(result.entries) },
+      () => { if (!controller.signal.aborted) setHistory([]) },
+    )
+    return () => controller.abort()
+  }, [browseActive, view])
 
   useLayoutEffect(() => {
     const previous = lastCompletion.current
@@ -67,6 +97,7 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
     } else if (completedTurn != null && (previous === null || completedTurn > previous)) {
       lastCompletion.current = completedTurn
       playback.current?.pauseForCompletion()
+      if (resumeRequest.current) cancelResume()
     }
   }, [completedTurn])
 
@@ -74,38 +105,141 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
     if (watching) player.current.focus({ preventScroll: true })
   }, [watching, selection])
 
-  function playEpisode(show, entries, episode, resume) {
-    const sameEpisode = source?.seriesId === show.id && source?.episode === episode.number
+  useLayoutEffect(() => {
+    if (!tab.visible) cancelResume()
+    if (provider && !sources.some(item => item.id === provider.id)) {
+      preparation.clear()
+      setWatching(false)
+      setSelection(null)
+    }
+  }, [tab.visible, provider, huangguoEnabled, jsonEnabled, custom, preparation])
+
+  useLayoutEffect(() => {
+    if (!catalogSource && view === 'catalog') {
+      setCatalogId(null)
+      setView('sources')
+    }
+  }, [catalogSource, view])
+
+  function cancelResume() {
+    resumeRequest.current?.abort()
+    resumeRequest.current = null
+    setConsentEntry(null)
+    setResumeBusy(false)
+    setResumeError('')
+  }
+
+  function browse(next) {
+    cancelResume()
+    setSettingsError('')
+    setView(next)
+  }
+
+  function changeSetting(fields) {
+    try {
+      store.change(fields)
+      setSettingsError('')
+    } catch {
+      setSettingsError('settingsSaveFailed')
+    }
+  }
+
+  function openSource(id) {
+    preparation.clear()
+    setSelection(null)
+    setCatalogId(id)
+    browse('catalog')
+  }
+
+  function returnToSources() {
+    setReturnSource(catalogId)
+    setCatalogId(null)
+    browse('sources')
+  }
+
+  function openHistory() {
+    setHistoryOrigin(view)
+    browse('history')
+  }
+
+  function playEpisode(adapter, show, entries, episode, resume) {
+    cancelResume()
+    const target = {
+      kind: 'catalog', sourceId: adapter.id, itemId: show.id, episodeId: episode.id, episodeNumber: episode.number,
+      episodic: show.episodic, title: show.title, episodeTitle: episode.title,
+    }
+    const sameEpisode = source?.kind === 'catalog' && episodeKey(source) === episodeKey(target)
     if (resume || !sameEpisode) {
       const intentAt = performance.now()
       setSelection(current => ({
-        source: {
-          kind: 'upstream', seriesId: show.id, episode: episode.number,
-          title: show.title, episodeTitle: episode.title,
-        },
+        source: target, provider: adapter, show, episodes: entries,
         attempt: sameEpisode ? current.attempt + 1 : 0,
         resume,
         intentAt,
       }))
     }
-    setSeries(show)
-    setEpisodes(entries)
     setWatching(true)
+  }
+
+  async function resumeEntry(entry, consentGranted = false) {
+    cancelResume()
+    const adapter = sources.find(item => item.id === entry.sourceId)
+    if (!adapter) {
+      setResumeError('sourceDisabled')
+      return
+    }
+    if (adapter.requiresConsent && !sourceAllowed && !consentGranted) {
+      setConsentEntry(entry)
+      return
+    }
+    const controller = new AbortController()
+    resumeRequest.current = controller
+    setResumeBusy(true)
+    try {
+      const entries = await adapter.episodes(entry.itemId, controller.signal)
+      if (controller.signal.aborted) return
+      const episode = entries.find(item => item.id === entry.episodeId)
+      if (!episode) throw new Error('historyEpisodeMissing')
+      playEpisode(adapter, { id: entry.itemId, title: entry.title, episodic: entry.episodic }, entries, episode, entry)
+    } catch (error) {
+      if (!controller.signal.aborted) setResumeError(error.message)
+    } finally {
+      if (resumeRequest.current === controller) {
+        resumeRequest.current = null
+        setResumeBusy(false)
+      }
+    }
   }
 
   return (
     <div className="djp" data-djplayer="">
       <style>{styles}</style>
       <div className="djp-browse" hidden={watching}>
-        <Catalog t={t} active={tab.visible && !watching && !historyOpen} hidden={historyOpen}
-          sourceAllowed={sourceAllowed} onAccept={() => setSourceAllowed(true)} onHistory={() => setHistoryOpen(true)}
-          requestSource={requestSource} onPlay={playEpisode}
-          current={source?.kind === 'upstream' ? source : null} />
-        {historyOpen && <WatchHistory t={t} active={tab.visible && !watching} sourceAllowed={sourceAllowed}
-          saveFailed={historySaveFailed} onCleared={() => setHistorySaveFailed(false)}
-          onAccept={() => setSourceAllowed(true)} onBack={() => setHistoryOpen(false)}
-          requestSource={requestSource} onPlay={playEpisode} />}
-        {__DJPLAYER_DEBUG__ && !historyOpen && <DebugVideo t={t} onPlay={source => {
+        <SourceHome t={t} sources={sources} returnSource={returnSource}
+          active={browseActive && view === 'sources' && !consentEntry} hidden={view !== 'sources' || Boolean(consentEntry)}
+          continuation={continuation} onContinue={resumeEntry} resumeBusy={resumeBusy} resumeError={resumeError}
+          onOpen={openSource} onHistory={openHistory} onSettings={() => browse('settings')} />
+        {catalogSource && <Catalog key={catalogSource.id} t={t} active={browseActive && view === 'catalog' && !consentEntry}
+          hidden={view !== 'catalog' || Boolean(consentEntry)}
+          source={catalogSource} allowed={!catalogSource.requiresConsent || sourceAllowed}
+          history={history} onBack={returnToSources} onAccept={() => setSourceAllowed(true)}
+          onHistory={openHistory} onPlay={playEpisode}
+          current={source?.kind === 'catalog' ? source : null} />}
+        {view === 'history' && <div className="djp-history-view" hidden={Boolean(consentEntry)}>
+          <WatchHistory t={t} active={browseActive && !consentEntry}
+            saveFailed={historySaveFailed} opening={resumeBusy} resumeError={resumeError}
+            onCleared={() => { setHistorySaveFailed(false); setHistory([]) }} onBack={() => browse(historyBack)}
+            backLabel={historyBack === 'sources' ? 'sourcesBack' : 'sourceBack'}
+            onResume={resumeEntry} />
+        </div>}
+        {view === 'settings' && <SourceSettings settings={settings} onBack={() => browse('sources')}
+          onSave={fields => { store.change(fields); browse('sources') }} t={t} />}
+        {consentEntry && <SourceAccess t={t} continueLabel={t('historySourceEnter')} onCancel={cancelResume} onAccept={() => {
+          setSourceAllowed(true)
+          void resumeEntry(consentEntry, true)
+        }} />}
+        {__DJPLAYER_DEBUG__ && view === 'sources' && !consentEntry && <DebugVideo t={t} onPlay={source => {
+          cancelResume()
           const intentAt = performance.now()
           setSelection(current => ({ source, attempt: (current?.attempt ?? 0) + 1, intentAt }))
           setWatching(true)
@@ -113,7 +247,7 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
       </div>
       {source && <div ref={fullscreenArea} className="djp-watch" hidden={!watching}>
         <MediaPlayer
-          key={(source.kind === 'upstream' ? source.seriesId + ':' + source.episode : 'file') + ':' + selection.attempt}
+          key={(source.kind === 'catalog' ? episodeKey(source) : 'file') + ':' + selection.attempt}
           player={player}
           playback={playback}
           fullscreenArea={fullscreenArea}
@@ -121,7 +255,7 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
           resume={selection.resume}
           intentAt={selection.intentAt}
           retryState={selection.retryState}
-          historyOpen={historyOpen}
+          backLabel={view === 'history' ? 'historyBack' : view === 'sources' ? 'sourcesBack' : source.episodic ? 'episodeBack' : 'sourceBack'}
           setHistorySaveFailed={setHistorySaveFailed}
           episodes={index >= 0 ? episodes : []}
           previousEpisode={previousEpisode}
@@ -130,24 +264,25 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
           watching={watching}
           tabVisible={tab.visible}
           autoNext={autoNext}
-          setAutoNext={setAutoNext}
+          setAutoNext={autoNext => changeSetting({ autoNext })}
           volume={volume}
           muted={muted}
           speed={speed}
-          setVolume={setVolume}
-          setMuted={setMuted}
-          setSpeed={setSpeed}
+          setVolume={volume => changeSetting({ volume, muted: false })}
+          setMuted={muted => changeSetting({ muted })}
+          setSpeed={speed => changeSetting({ speed })}
+          settingsError={settingsError}
           onBrowse={() => setWatching(false)}
-          onEpisode={episode => playEpisode(series, episodes, episode)}
-          onPrevious={previousEpisode ? () => playEpisode(series, episodes, previousEpisode) : undefined}
-          onNext={nextEpisode ? () => playEpisode(series, episodes, nextEpisode) : undefined}
+          onEpisode={episode => playEpisode(provider, selection.show, episodes, episode)}
+          onPrevious={previousEpisode ? () => playEpisode(provider, selection.show, episodes, previousEpisode) : undefined}
+          onNext={nextEpisode ? () => playEpisode(provider, selection.show, episodes, nextEpisode) : undefined}
           onRetry={(resume, retryState) => {
             const intentAt = performance.now()
             setSelection(current => current !== selection ? current : {
               ...current, resume, retryState, intentAt, attempt: current.attempt + 1,
             })
           }}
-          requestSource={requestSource}
+          resolveMedia={resolveMedia}
           t={t}
         />
       </div>}
@@ -157,9 +292,30 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
 
 export function apply(ctx) {
   const t = ctx.locale.bind(namespace)
-  const callSource = (payload, signal) => requestSource(ctx.connection.rpc, payload, signal)
-  const SidebarPlayer = props => <PlayerTab {...props} requestSource={callSource} />
+  const builtIn = huangguoSource((payload, signal) => requestSource(ctx.connection.rpc, payload, signal))
+  const store = createSettings()
+  const SidebarPlayer = props => <PlayerTab {...props} builtIn={builtIn} store={store} />
+  const sidebar = ctx.sidebarRight
+
+  function PlayerShortcut({ session, t }) {
+    if (!session.running || sidebar.mounted.getSnapshot() !== session.sessionId) return null
+
+    return (
+      <>
+        <style>{shortcutStyles}</style>
+        <button type="button" className="djp-shortcut" onClick={() => {
+          const existing = sidebar.openTabs.getSnapshot().find(tab =>
+            tab.sessionId === session.sessionId && tab.kind === namespace,
+          )
+          // When the same page is already in that tab's pane, the host reveals it.
+          sidebar.openTab(namespace, { replaceTab: existing?.tabId })
+        }}>{t('openDuringTurn')}</button>
+      </>
+    )
+  }
+
   ctx.effect(() => ctx.locale.register(namespace, { en, zh }))
+  ctx.effect(store.connect)
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: tabId,
     kind: namespace,
@@ -169,5 +325,8 @@ export function apply(ctx) {
   }))
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () =>
     ctx.slots.register({ name: 'sidebar.right.pane.tab', key: tabId, locale: namespace }, SidebarPlayer),
+  ))
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register({ name: 'conversation.input.dock', id: tabId, order: -1, locale: namespace }, PlayerShortcut),
   ))
 }

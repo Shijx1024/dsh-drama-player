@@ -5,6 +5,7 @@ import { NextEpisode, nextEpisodeBufferState } from '../src/next-episode.js'
 import { turnCompletionProjection } from '../src/turn-completion.js'
 
 const playlist = { kind: 'hls', url: 'https://media.example.test/playlist.m3u8' }
+const episode = (itemId, episodeId, sourceId = 'huangguo') => ({ sourceId, itemId, episodeId })
 
 test('the session publishes a new playback pause sequence only when a turn succeeds', () => {
   const { init, apply, wire } = turnCompletionProjection
@@ -119,24 +120,24 @@ test('next episode promotion reuses the buffered element and stops speculative l
   const requests = []
   const next = new NextEpisode(async payload => { requests.push(payload); return playlist }, () => session)
   t.after(() => next.clear())
-  next.offer(20, 2)
-  next.offer(20, 2)
+  next.offer(episode(20, 2))
+  next.offer(episode(20, 2))
   await Promise.resolve()
   assert.equal(requests.length, 1)
   assert.equal(session.rested, undefined)
-  assert.equal(next.takeReady(20, 2), undefined)
+  assert.equal(next.takeReady(episode(20, 2)), undefined)
   session.video.readyState = 2
   session.video.buffered.length = 1
   session.video.dispatchEvent(new Event('progress'))
   assert.equal(session.rested, true)
-  assert.equal(next.takeReady(20, 2), undefined)
+  assert.equal(next.takeReady(episode(20, 2)), undefined)
   session.video.readyState = 3
   next.stopWarmup()
-  assert.equal(next.takeReady(20, 2), session)
+  assert.equal(next.takeReady(episode(20, 2)), session)
   session.video.dispatchEvent(new Event('error'))
   next.clear()
   assert.equal(session.disposed, undefined)
-  assert.equal(await next.take(20, 2, new AbortController().signal), undefined)
+  assert.equal(await next.take(episode(20, 2), new AbortController().signal), undefined)
 })
 
 test('the final time update preserves the next episode until automatic advance', () => {
@@ -148,6 +149,24 @@ test('the final time update preserves the next episode until automatic advance',
   assert.equal(nextEpisodeBufferState(video), 'low')
 })
 
+test('identical item and episode IDs from different sources cannot promote the same prebuffer', async t => {
+  const session = testSession()
+  const offered = []
+  const next = new NextEpisode(async reference => { offered.push(reference); return playlist }, () => session)
+  t.after(() => next.clear())
+  const original = episode('shared', 'ep2')
+  const other = episode('shared', 'ep2', 'json:second')
+  next.offer(original)
+  await Promise.resolve()
+  session.video.readyState = 3
+  session.video.buffered.length = 1
+  session.video.dispatchEvent(new Event('progress'))
+  assert.equal(next.takeReady(other), undefined)
+  assert.equal(await next.take(other, new AbortController().signal), undefined)
+  assert.deepEqual(offered, [original])
+  assert.equal(session.disposed, true)
+})
+
 test('stopping speculation aborts stale resolution and blocks an immediate retry', async t => {
   const pending = Promise.withResolvers()
   let signal, calls = 0, now = 1000
@@ -157,15 +176,15 @@ test('stopping speculation aborts stale resolution and blocks an immediate retry
     return pending.promise
   }, () => assert.fail('Cancelled speculation attached a source'), () => now)
   t.after(() => next.clear())
-  next.offer(21, 3)
+  next.offer(episode(21, 3))
   next.stopWarmup()
   assert.equal(signal.aborted, true)
-  next.offer(21, 3)
+  next.offer(episode(21, 3))
   assert.equal(calls, 1)
   pending.resolve(playlist)
-  assert.equal(await next.take(21, 3, new AbortController().signal), undefined)
+  assert.equal(await next.take(episode(21, 3), new AbortController().signal), undefined)
   now += 11_000
-  next.offer(21, 3)
+  next.offer(episode(21, 3))
   next.clear()
   assert.equal(calls, 2)
 })
@@ -177,9 +196,9 @@ test('promotion can take an in-flight request and abort it with foreground owner
   const next = new NextEpisode((_payload, requestSignal) => { signal = requestSignal; return pending.promise },
     (_source, speculative) => { preload = speculative; return session })
   t.after(() => next.clear())
-  next.offer(21, 3)
+  next.offer(episode(21, 3))
   const foreground = new AbortController()
-  const claimed = next.take(21, 3, foreground.signal)
+  const claimed = next.take(episode(21, 3), foreground.signal)
   next.clear()
   assert.equal(signal.aborted, false)
   pending.resolve(playlist)
@@ -190,8 +209,8 @@ test('promotion can take an in-flight request and abort it with foreground owner
   const owned = Promise.withResolvers()
   const cancellable = new NextEpisode((_payload, requestSignal) => { signal = requestSignal; return owned.promise },
     () => assert.fail('An aborted foreground navigation attached a source'))
-  cancellable.offer(20, 2)
-  const abandoned = cancellable.take(20, 2, foreground.signal)
+  cancellable.offer(episode(20, 2))
+  const abandoned = cancellable.take(episode(20, 2), foreground.signal)
   foreground.abort()
   assert.equal(signal.aborted, true)
   owned.resolve(playlist)
@@ -203,10 +222,10 @@ test('a prepared episode nearing expiry is released and must be resolved fresh',
   const session = testSession()
   const next = new NextEpisode(async () => playlist, () => session, () => now)
   t.after(() => next.clear())
-  next.offer(21, 3)
+  next.offer(episode(21, 3))
   await Promise.resolve()
   now = 86_000
-  assert.equal(await next.take(21, 3, new AbortController().signal), undefined)
+  assert.equal(await next.take(episode(21, 3), new AbortController().signal), undefined)
   assert.equal(session.disposed, true)
 })
 

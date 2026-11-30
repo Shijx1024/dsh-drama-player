@@ -1,15 +1,12 @@
 // Preparation ownership adapted from HGhub's nextEpisode.ts (revision 9a2585e).
 import { bufferedAhead } from './media.js'
+import { episodeKey } from './sources.js'
 
 const lifetime = 90_000
 const warmTimeout = 8_000
 const refreshMargin = 5_000
 const retryDelay = 10_000
 const offerLimit = 3
-
-function episodeKey(seriesId, episode) {
-  return seriesId + ':' + episode
-}
 
 export function nextEpisodeBufferState(video) {
   if (video.seeking) return 'low'
@@ -20,14 +17,14 @@ export function nextEpisodeBufferState(video) {
 }
 
 export class NextEpisode {
-  constructor(requestSource, createSession, now = Date.now) {
-    this.requestSource = requestSource
+  constructor(resolveMedia, createSession, now = Date.now) {
+    this.resolveMedia = resolveMedia
     this.createSession = createSession
     this.now = now
   }
 
-  offer(seriesId, episode) {
-    const key = episodeKey(seriesId, episode)
+  offer(episode) {
+    const key = episodeKey(episode)
     const now = this.now()
     if (this.entry?.key === key && this.entry.expires > now + refreshMargin) return
     this.clear()
@@ -44,7 +41,7 @@ export class NextEpisode {
     const entry = { key, controller, expires: now + lifetime }
     this.entry = entry
     entry.expiryTimer = setTimeout(() => this.discard(entry), lifetime)
-    entry.pending = this.requestSource({ operation: 'play', id: seriesId, episode }, controller.signal)
+    entry.pending = this.resolveMedia(episode, controller.signal)
       .then(source => {
         if (controller.signal.aborted) return
         const session = this.createSession(source, this.entry === entry)
@@ -84,22 +81,22 @@ export class NextEpisode {
     else buffered()
   }
 
-  available(seriesId, episode) {
+  available(episode) {
     const entry = this.entry
-    if (!entry || entry.key !== episodeKey(seriesId, episode)
+    if (!entry || entry.key !== episodeKey(episode)
       || entry.expires <= this.now() + refreshMargin || entry.session?.failed) return
     return entry
   }
 
-  takeReady(seriesId, episode) {
-    const entry = this.available(seriesId, episode)
+  takeReady(episode) {
+    const entry = this.available(episode)
     if (!entry?.warmed || entry.session.video.readyState < 3) return
     this.detach(entry)
     return entry.session
   }
 
-  async take(seriesId, episode, signal) {
-    const entry = this.available(seriesId, episode)
+  async take(episode, signal) {
+    const entry = this.available(episode)
     if (!entry) {
       this.clear()
       return
