@@ -1,9 +1,10 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react'
+import { HongguoAccount } from './hongguo-account.jsx'
 import { IBack } from './hghub-icons.jsx'
 import { IconButton } from './player-controls.jsx'
 import { httpAddress } from './sources.js'
 
-export function SourceSettings({ settings, onSave, onBack, t }) {
+export function SourceSettings({ settings, onSave, onBack, active, t, hongguoAccount }) {
   const heading = useRef(null)
   const nameField = useRef(null)
   const addressField = useRef(null)
@@ -107,6 +108,11 @@ export function SourceSettings({ settings, onSave, onBack, t }) {
           <span>{t('huangguoSource')}</span>
           <input type="checkbox" checked={settings.huangguoEnabled} onChange={event => persist({ huangguoEnabled: event.currentTarget.checked })} />
         </label>
+        <label className="djp-setting-switch">
+          <span>{t('hongguoSource')}</span>
+          <input type="checkbox" checked={settings.hongguoEnabled} onChange={event => persist({ hongguoEnabled: event.currentTarget.checked })} />
+        </label>
+        {settings.hongguoEnabled && hongguoAccount && <HongguoAccount account={hongguoAccount} active={active} t={t} />}
         <ul className="djp-managed-sources">
           {settings.customSources.map(source => {
             const name = source.name || t('jsonSource')

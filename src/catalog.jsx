@@ -1,35 +1,49 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { IBack, IChevronRight, IHistory, IPlayF, IRefresh } from './hghub-icons.jsx'
 import { IconButton } from './player-controls.jsx'
-import { catalogName, historySourceName } from './sources.js'
-import { watchPercentage } from './watch-history.js'
+import { episodePages } from './episode-pages.js'
+import { catalogName, historySourceName, hongguoId } from './sources.js'
+import { seriesPlaybackTarget, watchPercentage } from './watch-history.js'
 
 export function EpisodeList({ episodes, current, progress, onSelect, t }) {
+  const { pages, anchor, page } = useMemo(() => episodePages(episodes, current, progress), [episodes, current, progress])
+  const [chosen, setChosen] = useState(null)
+  const selected = chosen && chosen.anchor === anchor && chosen.page < pages.length ? chosen.page : page
+  if (!pages.length) return null
   return (
-    <ol className="djp-episodes" aria-label={t('sourceEpisodes')}>
-      {episodes.map(episode => {
-        const label = t('episodeLabel').replace('{number}', episode.number)
-        const entry = progress?.get(episode.id)
-        const percent = entry && t('historyPercent').replace('{percent}', watchPercentage(entry))
-        const details = [label, episode.title, percent].filter(Boolean).join(' · ')
-        return (
-          <li key={episode.id}>
-            <button type="button" title={details} aria-label={details}
-              aria-current={current === episode.id ? 'true' : undefined} onClick={() => onSelect(episode, entry)}>
-              {episode.number}
-              {percent && <small>{percent}</small>}
-            </button>
-          </li>
-        )
-      })}
-    </ol>
+    <>
+      {pages.length > 1 && <select className="djp-episode-range" aria-label={t('episodeRangePicker')}
+        value={selected} onChange={event => setChosen({ anchor, page: Number(event.currentTarget.value) })}>
+        {pages.map((group, index) => <option key={index} value={index}>
+          {group.length === 1 ? t('episodeLabel').replace('{number}', group[0].number)
+            : t('episodeRange').replace('{first}', group[0].number).replace('{last}', group.at(-1).number)}
+        </option>)}
+      </select>}
+      <ol className="djp-episodes" aria-label={t('sourceEpisodes')}>
+        {pages[selected].map(episode => {
+          const label = t('episodeLabel').replace('{number}', episode.number)
+          const entry = progress?.get(episode.id)
+          const percent = entry && t('historyPercent').replace('{percent}', watchPercentage(entry))
+          const details = [label, episode.title, percent].filter(Boolean).join(' · ')
+          return (
+            <li key={episode.id}>
+              <button type="button" title={details} aria-label={details}
+                aria-current={current === episode.id ? 'true' : undefined} onClick={() => onSelect(episode, entry)}>
+                {episode.number}
+                {percent && <small>{percent}</small>}
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+    </>
   )
 }
 
-export function SourceAccess({ onAccept, onCancel, continueLabel, t }) {
+export function SourceAccess({ sourceName, onAccept, onCancel, continueLabel, t }) {
   return (
     <div className="djp-source-entry">
-      <p>{t('sourceAge')}</p>
+      <p>{t('sourceAge').replace('{source}', sourceName)}</p>
       <button type="button" className="djp-primary" autoFocus={Boolean(onCancel)} onClick={onAccept}>{continueLabel ?? t('sourceEnter')}</button>
       {onCancel && <button type="button" className="djp-text-button" onClick={onCancel}>{t('cancel')}</button>}
     </div>
@@ -37,17 +51,25 @@ export function SourceAccess({ onAccept, onCancel, continueLabel, t }) {
 }
 
 export function SourceHome({
-  sources, active, hidden, returnSource, continuation, sourceNames, resumeBusy, resumeError,
+  sources, active, hidden, continuations, sourceNames, resumeBusy, resumeError,
   onOpen, onContinue, onHistory, onSettings, t,
 }) {
   const head = useRef(null)
-  const returnTile = useRef(null)
+  const trigger = useRef(null)
   useLayoutEffect(() => {
-    if (active) (returnTile.current ?? head.current).focus({ preventScroll: true })
-  }, [active])
+    if (!active || resumeBusy) return
+    const target = trigger.current?.isConnected ? trigger.current : head.current
+    target.focus({ preventScroll: true })
+  }, [active, resumeBusy])
+  useLayoutEffect(() => {
+    if (!active || resumeBusy || !trigger.current || trigger.current.isConnected) return
+    trigger.current = null
+    if (document.activeElement === document.body) head.current.focus({ preventScroll: true })
+  }, [active, resumeBusy, continuations])
 
   return (
-    <div className="djp-catalog-view djp-source-home" hidden={hidden}>
+    <div className="djp-catalog-view djp-source-home" hidden={hidden}
+      onClickCapture={event => { trigger.current = event.target.closest('button') }}>
       <header ref={head} className="djp-catalog-head" tabIndex={-1}>
         <h2>{t('sourceSelect')}</h2>
         <button type="button" className="djp-history-link" aria-label={t('historyTitle')} title={t('historyTitle')} onClick={onHistory}>
@@ -56,12 +78,29 @@ export function SourceHome({
         <button type="button" className="djp-text-button" onClick={onSettings}>{t('sourceSettings')}</button>
       </header>
       <div className="djp-source-home-body">
+        {continuations.length > 0 && <section className="djp-recent" aria-label={t('continueWatching')}>
+          <h3>{t('continueWatching')}</h3>
+          {continuations.map(target => {
+            const { entry, episodeNumber, resume } = target
+            return <button type="button" key={target.key} className="djp-continue"
+              disabled={resumeBusy} onClick={() => onContinue(target)}>
+              <strong>{entry.title}</strong>
+              <span>{historySourceName(entry, sourceNames, t)}
+                {entry.episodic && ' · ' + t(resume ? 'resumeEpisode' : 'startEpisode').replace('{number}', episodeNumber)}</span>
+              {resume && <>
+                <small>{watchPercentage(resume)}%</small>
+                <progress aria-hidden="true" max={resume.duration} value={resume.seconds} />
+              </>}
+            </button>
+          })}
+        </section>}
+        {resumeBusy && <p className="djp-status" role="status">{t('sourceLoadingEpisodes')}</p>}
+        {resumeError && <p className="djp-history-feedback" role="alert">{t(resumeError)}</p>}
         {sources.length > 0 ? (
           <ul className="djp-source-list" aria-label={t('sourceSelect')}>
             {sources.map(source => (
               <li key={source.id}>
-                <button type="button" ref={source.id === returnSource ? returnTile : undefined}
-                  className="djp-source-tile" onClick={() => onOpen(source.id)}>
+                <button type="button" className="djp-source-tile" onClick={() => onOpen(source.id)}>
                   <span className="djp-source-tile-icon"><IPlayF size={23} /></span>
                   <strong>{catalogName(source, t)}</strong>
                   <IChevronRight size={19} />
@@ -70,25 +109,18 @@ export function SourceHome({
             ))}
           </ul>
         ) : <p className="djp-status">{t('noEnabledSources')}</p>}
-        {continuation && <button type="button" className="djp-continue" disabled={resumeBusy} onClick={() => onContinue(continuation)}>
-          <strong>{t('continueWatching')}</strong>
-          <span>{historySourceName(continuation, sourceNames, t) + ' · ' + continuation.title}
-            {continuation.episodic && ' · ' + t('episodeLabel').replace('{number}', continuation.episodeNumber)}</span>
-          <small>{watchPercentage(continuation)}%</small>
-        </button>}
-        {resumeBusy && <p className="djp-status" role="status">{t('sourceLoadingEpisodes')}</p>}
-        {resumeError && <p className="djp-history-feedback" role="alert">{t(resumeError)}</p>}
       </div>
     </div>
   )
 }
 
-function GalleryCard({ item, loadCover, entry, onOpen, t }) {
+function GalleryCard({ item, loadCover, onRefresh, refreshing, entry, onOpen, t }) {
   const root = useRef(null)
   const card = useRef(null)
   const [loadedUrl, setLoadedUrl] = useState(null)
   const [phase, setPhase] = useState(item.cover === undefined ? 'missing' : item.cover === null ? 'failed' : 'loading')
   const [attempt, setAttempt] = useState(0)
+  const [lookupExpired, setLookupExpired] = useState(false)
   const url = typeof item.cover === 'string' ? item.cover : loadedUrl
 
   useEffect(() => {
@@ -98,17 +130,31 @@ function GalleryCard({ item, loadCover, entry, onOpen, t }) {
       if (!entry.isIntersecting) return
       observer.disconnect()
       loadCover(item.id, request.signal).then(
-        data => { if (!request.signal.aborted) setLoadedUrl(data) },
-        () => { if (!request.signal.aborted) setPhase('failed') },
+        data => {
+          if (request.signal.aborted) return
+          if (typeof data === 'string' && data.trim()) setLoadedUrl(data)
+          else setPhase('failed')
+        },
+        error => {
+          if (request.signal.aborted) return
+          setLookupExpired(error?.message === 'sourceNoCover' || error?.message === 'hongguoNoCover')
+          setPhase('failed')
+        },
       )
     }, { rootMargin: '120px' })
     observer.observe(root.current)
     return () => { observer.disconnect(); request.abort() }
   }, [item.cover, item.id, loadCover, attempt])
 
-  function retryCover() {
+  async function retryCover() {
     card.current.focus({ preventScroll: true })
+    if (item.cover === null) {
+      await onRefresh()
+      return
+    }
+    if (lookupExpired && !await onRefresh()) return
     setLoadedUrl(null)
+    setLookupExpired(false)
     setPhase('loading')
     setAttempt(current => current + 1)
   }
@@ -132,10 +178,79 @@ function GalleryCard({ item, loadCover, entry, onOpen, t }) {
         </small> : Number.isInteger(item.episodeCount) && item.episodeCount > 0 &&
           <small>{t('episodeCount').replace('{count}', item.episodeCount)}</small>}
       </button>
-      {phase === 'failed' && item.cover && <button type="button" className="djp-cover-retry"
+      {phase === 'failed' && <button type="button" className="djp-cover-retry" disabled={refreshing}
         aria-label={t('coverRetryFor').replace('{title}', item.title)} onClick={retryCover}>{t('coverRetry')}</button>}
     </li>
   )
+}
+
+const hongguoModes = { discover: 'hongguoDiscover', browse: 'hongguoExplore', rank: 'hongguoRank', recommend: 'hongguoRecommend' }
+const hongguoGenres = { short_play: 'hongguoLiveAction', comic_series: 'hongguoComics', ai_series: 'hongguoAiSeries' }
+const hongguoSorts = { online_time: 'hongguoNew', hot_score: 'hongguoHot', hot_collect: 'hongguoMostSaved' }
+const filterLabels = { theme: 'hongguoTheme', setting: 'hongguoSetting', background: 'hongguoBackground' }
+const hongguoBoards = { hot: 'hongguoHotRank', new: 'hongguoNewRank' }
+
+function HongguoCatalogOptions({ scope, searching, active, source, onChange, t }) {
+  const [expanded, setExpanded] = useState(false)
+  const [selector, setSelector] = useState(null)
+  const [revision, setRevision] = useState(0)
+  const { genre, mode, board, sort, filters } = scope
+  const showFilters = expanded && mode === 'browse' && !searching
+  useEffect(() => {
+    if (!active || !showFilters) return
+    const controller = new AbortController()
+    setSelector(null)
+    source.filters(genre, controller.signal).then(groups => {
+      if (!controller.signal.aborted) setSelector({ genre, groups })
+    }, error => {
+      if (!controller.signal.aborted) setSelector({ genre, error: error.message })
+    })
+    return () => controller.abort()
+  }, [source, genre, showFilters, active, revision])
+  const selected = selector?.genre === genre ? selector : null
+  const filterCount = Object.keys(filters).length
+
+  return <>
+    <nav className="djp-hongguo-tabs" aria-label={t('hongguoCatalogViews')}>
+      {Object.entries(hongguoModes).map(([value, label]) => <button key={value} type="button"
+        className="djp-text-button" aria-pressed={!searching && mode === value}
+        onClick={() => { if (mode !== value || searching) onChange({ mode: value }) }}>{t(label)}</button>)}
+    </nav>
+    {!searching && (mode === 'browse' || mode === 'rank') && <div className="djp-catalog-filters">
+      <select aria-label={t('hongguoGenre')} value={genre} onChange={event => onChange({ genre: event.currentTarget.value, filters: {} })}>
+        {Object.entries(hongguoGenres).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+      </select>
+      {mode === 'rank' ? <select aria-label={t('hongguoRank')} value={board} onChange={event => onChange({ board: event.currentTarget.value })}>
+        {Object.entries(hongguoBoards).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+      </select> : <>
+        <select aria-label={t('hongguoSort')} value={sort} onChange={event => onChange({ sort: event.currentTarget.value })}>
+          {Object.entries(hongguoSorts).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+        </select>
+        <button type="button" className="djp-text-button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          {t('hongguoFilters')}{filterCount ? ` (${filterCount})` : ''}
+        </button>
+      </>}
+    </div>}
+    {showFilters && <div className="djp-explore-filters">
+      {selected?.error ? <div className="djp-feedback">
+        <span role="alert">{t(selected.error)}</span>
+        <button type="button" className="djp-text-button" onClick={() => setRevision(value => value + 1)}>{t('retry')}</button>
+      </div> : selected ? selected.groups.map(group => <label key={group.key}>
+        <span>{t(filterLabels[group.key])}</span>
+        <select value={filters[group.key] ?? ''} onChange={event => {
+          const value = event.currentTarget.value
+          const next = { ...filters }
+          if (value) next[group.key] = value
+          else delete next[group.key]
+          onChange({ filters: next })
+        }}>
+          <option value="">{t('hongguoAll')}</option>
+          {group.options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>) : <span className="djp-status" role="status">{t('sourceLoading')}</span>}
+      {filterCount > 0 && <button type="button" className="djp-text-button" onClick={() => onChange({ filters: {} })}>{t('hongguoResetFilters')}</button>}
+    </div>}
+  </>
 }
 
 export function Catalog({
@@ -144,7 +259,7 @@ export function Catalog({
   const pending = useRef(null)
   const head = useRef(null)
   const content = useRef(null)
-  const focusPage = useRef(false)
+  const focusAfterLoad = useRef(null)
   const returnCard = useRef(null)
   const [entered, setEntered] = useState(false)
   const [items, setItems] = useState([])
@@ -153,6 +268,12 @@ export function Catalog({
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
+  const [scope, setScope] = useState({ genre: 'short_play', sort: 'online_time', mode: 'discover', board: 'hot', filters: {} })
+  const [sections, setSections] = useState([])
+  const cursors = useRef(new Map())
+  const hongguo = source.id === hongguoId
+  const discover = hongguo && !query && scope.mode === 'discover'
+  const recommending = hongguo && !query && scope.mode === 'recommend'
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(false)
   const [failure, setFailure] = useState(null)
@@ -183,9 +304,11 @@ export function Catalog({
     head.current.focus({ preventScroll: true })
   }, [active, series])
   useLayoutEffect(() => {
-    if (!active || loading || !focusPage.current) return
-    focusPage.current = false
-    const target = content.current.querySelector('.djp-gallery button') ?? head.current
+    if (!active || loading || !focusAfterLoad.current) return
+    const { itemId } = focusAfterLoad.current
+    focusAfterLoad.current = null
+    const cards = Array.from(content.current.querySelectorAll('.djp-gallery-card'))
+    const target = (itemId === undefined ? cards[0] : cards.find(button => button.value === itemId)) ?? head.current
     target.focus({ preventScroll: true })
   }, [active, loading, page, failure])
 
@@ -201,33 +324,56 @@ export function Catalog({
       if (!controller.signal.aborted) {
         if (resetScroll) content.current.scrollTop = 0
         onSuccess(result)
+        return true
       }
     } catch (error) {
       if (!controller.signal.aborted) setFailure(error)
     } finally {
       if (!controller.signal.aborted) setLoading(false)
     }
+    return false
   }
 
-  function loadPage(next, keyword, refresh = false) {
-    const keepPosition = refresh && next === page && keyword === query
+  function loadPage(next, keyword, refresh = false, nextScope = scope) {
+    const changed = nextScope !== scope || keyword !== query
+    const keepPosition = refresh && next === page && !changed
+    if (changed || next === 1) cursors.current.clear()
+    const cursor = cursors.current.get(next)
     returnCard.current = null
     setPage(next)
     setQuery(keyword)
     setSeries(null)
     if (!keepPosition) {
       setItems([])
+      setSections([])
       setHasMore(false)
     }
-    void load(signal => source.list({ page: next, query: keyword, refresh }, signal), result => {
+    return load(signal => source.list({ page: next, query: keyword, refresh,
+      ...(hongguo && { ...nextScope, cursor }),
+    }, signal), result => {
       setItems(result.items)
+      setSections(result.sections ?? [])
       setHasMore(result.hasMore)
+      if (result.cursor) cursors.current.set(next + 1, result.cursor)
+      else cursors.current.delete(next + 1)
     }, !keepPosition)
   }
 
+  function changeScope(changes) {
+    const nextScope = { ...scope, ...changes }
+    setScope(nextScope)
+    setInput('')
+    void loadPage(1, '', false, nextScope)
+  }
+
   function turnPage(next) {
-    focusPage.current = true
+    focusAfterLoad.current = {}
     loadPage(next, query)
+  }
+
+  function refreshCover(itemId) {
+    focusAfterLoad.current = { itemId: String(itemId) }
+    return loadPage(page, query, true)
   }
 
   function openItem(item) {
@@ -255,6 +401,10 @@ export function Catalog({
 
   const progress = series && new Map(history.filter(entry => entry.sourceId === source.id && entry.itemId === series.id)
     .map(entry => [entry.episodeId, entry]))
+  const target = series && seriesPlaybackTarget(episodes, progress)
+  const byId = new Map(items.map(item => [item.id, item]))
+  const cards = rows => rows.map(item => <GalleryCard key={JSON.stringify([item.id, item.cover])} item={item} loadCover={source.loadCover}
+    onRefresh={() => refreshCover(item.id)} refreshing={loading} entry={latestByItem.get(item.id)} onOpen={openItem} t={t} />)
 
   return (
     <div className="djp-catalog-view" hidden={hidden}>
@@ -277,8 +427,10 @@ export function Catalog({
             maxLength={100} onChange={event => setInput(event.currentTarget.value)} />
           <button type="submit" className="djp-text-button">{t('search')}</button>
         </form>
+        {hongguo && <HongguoCatalogOptions scope={scope} searching={Boolean(query)} active={active}
+          source={source} onChange={changeScope} t={t} />}
       </div>}
-      {!allowed ? <SourceAccess onAccept={onAccept} t={t} /> : (
+      {!allowed ? <SourceAccess sourceName={catalogName(source, t)} onAccept={onAccept} t={t} /> : (
         <div ref={content} className="djp-catalog-content" aria-busy={loading}>
           {(!entered || (loading && (series || items.length === 0))) &&
             <p className="djp-status" role="status">{t(series ? 'sourceLoadingEpisodes' : 'sourceLoading')}</p>}
@@ -286,19 +438,36 @@ export function Catalog({
             <span>{t(failure.message)}
               {failure.field && <small className="djp-catalog-field">{t('jsonFormatField').replace('{field}', failure.field)}</small>}
             </span>
-            <button type="button" className="djp-primary" onClick={() => series ? openItem(series) : loadPage(page, query, true)}>{t('retry')}</button>
+            <button type="button" className="djp-primary" onClick={() => {
+              if (series) openItem(series)
+              else if (failure.message === 'hongguoFiltersChanged') changeScope({ filters: {} })
+              else void loadPage(failure.message === 'hongguoCatalogExpired' ? 1 : page, query, true)
+            }}>{t('retry')}</button>
           </div>}
+          {target && !loading && !failure && <button type="button" className="djp-primary djp-series-play"
+            onClick={() => onPlay(source, series, episodes, target.episode, target.resume)}>
+            <IPlayF size={16} />{t(target.label).replace('{number}', target.episode.number)}
+            {target.label === 'resumeEpisode' && <small>{watchPercentage(target.resume)}%</small>}
+          </button>}
           {series && !loading && !failure && <EpisodeList episodes={episodes} progress={progress}
                 current={current?.sourceId === source.id && current.itemId === series.id ? current.episodeId : undefined}
                 onSelect={(episode, resume) => onPlay(source, series, episodes, episode,
                   resume?.seconds < resume?.duration ? resume : undefined)} t={t} />}
-          {items.length > 0 && <ul className="djp-gallery" aria-label={t('sourceTitle')} hidden={Boolean(series)}>
-            {items.map(item => <GalleryCard key={JSON.stringify([item.id, item.cover])} item={item} loadCover={source.loadCover}
-              entry={latestByItem.get(item.id)} onOpen={openItem} t={t} />)}
-          </ul>}
-          {entered && !loading && !failure && (series ? episodes : items).length === 0 &&
+          {discover ? <div className="djp-discovery" hidden={Boolean(series)}>
+            {sections.map(section => <section key={section.key + (section.title ?? '')}>
+              <div className="djp-discovery-head"><h3>{section.title ?? t(section.key === 'hot' ? 'hongguoHotRank' : 'hongguoLatest')}</h3>
+                {section.key !== 'topic' && <button type="button" className="djp-text-button"
+                  onClick={() => changeScope({ mode: 'rank', genre: 'short_play', board: section.key })}>{t('hongguoViewRank')}</button>}
+              </div>
+              {section.ids.length > 0 ? <ul className="djp-gallery">{cards(section.ids.map(id => byId.get(id)))}</ul>
+                : <p className="djp-status">{t(section.failed ? 'hongguoSectionFailed' : 'sourceEmpty')}</p>}
+            </section>)}
+          </div> : items.length > 0 && <ul className="djp-gallery" aria-label={t('sourceTitle')} hidden={Boolean(series)}>{cards(items)}</ul>}
+          {entered && !loading && !failure && (series ? episodes.length === 0 : !items.length && !sections.length) &&
             <p className="djp-status" role="status">{t(!series && query ? 'sourceNoResults' : 'sourceEmpty')}</p>}
-          {!series && entered && !failure && (hasMore || page > 1) && <nav className="djp-catalog-pages" aria-label={t('sourcePages')}>
+          {!series && recommending && items.length > 0 && !failure && <button type="button" className="djp-text-button djp-recommend-next"
+            disabled={loading} onClick={() => void loadPage(hasMore ? page + 1 : 1, '', !hasMore)}>{t('hongguoAnotherBatch')}</button>}
+          {!series && !recommending && entered && !failure && (hasMore || page > 1) && <nav className="djp-catalog-pages" aria-label={t('sourcePages')}>
             <button type="button" className="djp-text-button" disabled={loading || page === 1} onClick={() => turnPage(page - 1)}>{t('previousPage')}</button>
             <span>{t('pageNumber').replace('{page}', page)}</span>
             <button type="button" className="djp-text-button" disabled={loading || !hasMore} onClick={() => turnPage(page + 1)}>{t('nextPage')}</button>

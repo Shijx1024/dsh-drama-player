@@ -12,7 +12,8 @@ export function IconButton({ label, shortcut, children, ...props }) {
   )
 }
 
-export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, onVolume, onAutoNext, open, setOpen, t }) {
+export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, onVolume, onAutoNext,
+  rendition, qualityPreference, onQuality, open, setOpen, t }) {
   const slot = useRef(null)
   const speedTrigger = useRef(null)
   const moreTrigger = useRef(null)
@@ -66,6 +67,16 @@ export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, 
       )}
       {open === 'settings' && (
         <div className="djp-popover" id={menuId} role="group" aria-label={t('options')}>
+          {onQuality && rendition?.options.length > 0 && <label className="djp-next-setting">
+            <span>{t('videoQuality')}</span>
+            <select value={rendition.options.includes(qualityPreference) ? qualityPreference : 'best'} onChange={event => {
+              onQuality(event.currentTarget.value)
+              close()
+            }}>
+              <option value="best">{t('videoQualityAuto')}{rendition.current ? ` · ${rendition.current}` : ''}</option>
+              {rendition.options.map(value => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>}
           <label className="djp-volume-setting">
             <span>{t('volume')}</span>
             <input type="range" min={0} max={1} step={0.01}

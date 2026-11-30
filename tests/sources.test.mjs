@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { huangguoSource, jsonSource } from '../src/sources.js'
+import { hongguoSource, huangguoSource, jsonSource } from '../src/sources.js'
 
 const address = 'https://media.example.test/library/catalog.json'
 const signal = new AbortController().signal
@@ -103,4 +103,27 @@ test('the Huangguo adapter normalizes episodes and forwards search and playback'
     { operation: 'episodes', id: 3 },
     { operation: 'play', id: 3, episode: 4 },
   ])
+})
+
+test('built-in catalogs reject episode numbers that would collide in the player', async () => {
+  for (const [adapter, code] of [[huangguoSource, 'sourceChanged'], [hongguoSource, 'hongguoChanged']]) {
+    for (const episodes of [[{ number: 1 }, { number: 1 }], [{ number: '1' }], null]) {
+      const source = adapter(async () => episodes)
+      await assert.rejects(source.episodes(3, signal), { message: code })
+    }
+  }
+})
+
+test('a malformed optional episode title leaves the episode available by number', async () => {
+  const source = huangguoSource(async () => [{ number: 1, title: {} }])
+  assert.deepEqual(await source.episodes(3, signal), [{ id: 1, number: 1, title: '' }])
+})
+
+test('built-in catalogs reject ambiguous or malformed catalog rows before rendering them', async () => {
+  const row = { id: 3, title: 'Series' }
+  for (const value of [{}, { items: [], hasMore: 'false' },
+    { items: [row, row], hasMore: false }, { items: [{ ...row, title: {} }], hasMore: false }]) {
+    const source = huangguoSource(async () => value)
+    await assert.rejects(source.list(options, signal), { message: 'sourceChanged' })
+  }
 })

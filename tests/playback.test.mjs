@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { attachMedia, localSource, seekAt } from '../src/media.js'
 import { NextEpisode, nextEpisodeBufferState } from '../src/next-episode.js'
+import { PlaybackProgress } from '../src/playback-progress.js'
 import { turnCompletionProjection } from '../src/turn-completion.js'
 
 const playlist = { kind: 'hls', url: 'https://media.example.test/playlist.m3u8' }
@@ -236,4 +237,63 @@ test('seek positions clamp to the track and skip live or unloaded timelines', ()
   assert.equal(seekAt(130, rect, 180), 180)
   assert.equal(seekAt(60, rect, Infinity), null)
   assert.equal(seekAt(60, rect, NaN), null)
+})
+
+test('a saved episode resumes once when metadata precedes a usable duration', () => {
+  const saved = { seconds: 41, duration: 90, preview: false }
+  for (const duration of [NaN, Infinity, 0]) {
+    const progress = new PlaybackProgress(saved)
+    const video = { readyState: 1, currentTime: 0, duration }
+    assert.equal(progress.restore(video, false), false)
+    progress.capture(video, false)
+    assert.deepEqual(progress.position, saved)
+    video.duration = 90
+    assert.equal(progress.restore(video, false), true)
+    assert.equal(video.currentTime, 41)
+    video.currentTime = 42
+    assert.equal(progress.restore(video, false), false)
+    assert.equal(video.currentTime, 42)
+  }
+})
+
+test('an interrupted media clock does not erase the last displayed frame or a backward seek', () => {
+  const progress = new PlaybackProgress()
+  const video = { readyState: 4, duration: 90, currentTime: 41 }
+  progress.capture(video, false)
+  video.readyState = 0
+  video.currentTime = 0
+  progress.capture(video, false)
+  assert.equal(progress.position.seconds, 41)
+  video.readyState = 2
+  video.currentTime = 6
+  progress.capture(video, false)
+  video.error = { code: 2 }
+  video.currentTime = 0
+  progress.capture(video, false)
+  assert.equal(progress.position.seconds, 6)
+})
+
+test('an explicit paused seek survives closing before the seek finishes', () => {
+  const progress = new PlaybackProgress({ seconds: 41, duration: 90, preview: false })
+  const video = { readyState: 1, paused: true, duration: 90, currentTime: 41 }
+  progress.seek(video, 8, false)
+  video.seeking = true
+  video.currentTime = 0
+  progress.capture(video, false)
+  assert.deepEqual(progress.position, { seconds: 8, duration: 90, preview: false })
+  assert.equal(progress.restore(video, false), false)
+})
+
+test('completed episodes replay, previews keep separate positions and ended reaches 100 percent', () => {
+  for (const saved of [{ seconds: 90, duration: 90, preview: false }, { seconds: 11, duration: 20, preview: true }]) {
+    const video = { readyState: 1, duration: 90, currentTime: 0 }
+    const progress = new PlaybackProgress(saved)
+    assert.equal(progress.restore(video, false), false)
+    assert.equal(video.currentTime, 0)
+    assert.equal(progress.position, null)
+    video.ended = true
+    video.currentTime = 89.9
+    progress.capture(video, false)
+    assert.equal(progress.position.seconds, 90)
+  }
 })

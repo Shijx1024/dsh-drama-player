@@ -7,6 +7,13 @@ export function requiresFreshMedia(status) {
   return [401, 403, 404, 410].includes(status)
 }
 
+export function supportedVideoCodecs(video) {
+  const types = {
+    avc: 'avc1.640029', hevc: 'hvc1.1.6.L123.B0', av1: 'av01.0.08M.08', vvc: 'vvc1',
+  }
+  return Object.entries(types).filter(([, codec]) => video.canPlayType(`video/mp4; codecs="${codec}"`)).map(([family]) => family)
+}
+
 export function attachMedia(video, source, Hls, onError, { speculative = false } = {}) {
   const objectUrl = source.kind === 'file' ? URL.createObjectURL(source.file) : null
   const url = objectUrl ?? source.url
@@ -89,6 +96,8 @@ export function createMediaSession(source, Hls, speculative) {
   return {
     video,
     preview: Boolean(source.preview),
+    quality: source.quality,
+    qualities: source.qualities,
     get failed() { return Boolean(failure || video.error) },
     onFailure(handler) {
       reportFailure = handler

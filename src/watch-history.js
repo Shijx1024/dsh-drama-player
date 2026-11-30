@@ -89,9 +89,80 @@ export function watchPercentage(entry) {
   return Math.floor(100 * (entry.seconds / entry.duration))
 }
 
-export function groupWatchHistory(entries) {
+export function recentUnfinishedShows(entries, sources) {
+  const enabled = new Set(sources.map(source => source.id))
+  const shows = []
+  for (const group of groupWatchHistory(entries)) {
+    const [entry] = group.entries
+    if (!enabled.has(entry.sourceId) || entry.seconds <= 0) continue
+    const watched = new Map(group.entries.map(record => [record.episodeId, record]))
+    const visited = new Set()
+    let { episodeId, episodeNumber } = entry
+    while (!visited.has(episodeId)) {
+      const resume = watched.get(episodeId)
+      if (!resume || resume.seconds < resume.duration) {
+        shows.push({ key: group.key, entry, episodeId, episodeNumber, resume })
+        break
+      }
+      const next = resume.nextEpisode
+      if (!resume.episodic || resume.preview || !next?.id || !Number.isSafeInteger(next.number) || next.number < 1) break
+      visited.add(episodeId)
+      episodeId = next.id
+      episodeNumber = next.number
+    }
+    if (shows.length === 3) break
+  }
+  return shows
+}
+
+export function historyTargetEpisode(episodes, { entry, episodeId }) {
+  const episode = episodes.find(item => item.id === episodeId)
+  if (!episode) throw new Error(episodeId === entry.episodeId ? 'historyEpisodeMissing' : 'historyNextEpisodeMissing')
+  return episode
+}
+
+export function seriesPlaybackTarget(episodes, progress) {
+  if (!episodes.length) return null
+  let latest
+  let index = -1
+  for (const [i, episode] of episodes.entries()) {
+    const saved = progress.get(episode.id)
+    if (saved && (!latest || saved.updatedAt > latest.updatedAt)) {
+      latest = saved
+      index = i
+    }
+  }
+  if (!latest) return { episode: episodes[0], label: 'startEpisode' }
+  if (latest.seconds < latest.duration) return { episode: episodes[index], resume: latest, label: 'resumeEpisode' }
+  if (!latest.preview) {
+    for (const episode of episodes.slice(index + 1)) {
+      const saved = progress.get(episode.id)
+      if (!saved) return { episode, label: 'startEpisode' }
+      if (saved.seconds < saved.duration) return { episode, resume: saved, label: 'resumeEpisode' }
+      if (saved.preview) return { episode, resume: saved, label: 'replayEpisode' }
+    }
+  }
+  return { episode: episodes[index], resume: latest, label: 'replayEpisode' }
+}
+
+function searchText(text) {
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+}
+
+export function historyEpisodeLabel(entry, pattern) {
+  const number = pattern.replace('{number}', entry.episodeNumber)
+  const title = entry.episodeTitle
+  if (typeof title !== 'string' || !title || title === entry.title || searchText(title) === searchText(number)) return number
+  return number + ' · ' + title
+}
+
+export function groupWatchHistory(entries, { sourceId, query = '', episodeLabel = '{number}' } = {}) {
+  const needle = searchText(query)
   const groups = new Map()
   for (const entry of entries) {
+    if (sourceId && sourceId !== entry.sourceId) continue
+    if (needle && !searchText(entry.title).includes(needle)
+        && !(entry.episodic && searchText(historyEpisodeLabel(entry, episodeLabel)).includes(needle))) continue
     const key = JSON.stringify([entry.sourceId, entry.itemId])
     if (!groups.has(key)) groups.set(key, { key, entries: [] })
     groups.get(key).entries.push(entry)
@@ -99,22 +170,20 @@ export function groupWatchHistory(entries) {
   return Array.from(groups.values())
 }
 
-export function trackWatchProgress(source, setSaveFailed) {
+export function trackWatchProgress(source, setSaveFailed, nextEpisode) {
   const key = episodeKey(source)
   const stamp = readWatchHistory().then(history => ({
     revision: history.revision, entryRevision: history.removals?.[key] ?? 0,
   }), () => { setSaveFailed(true); return null })
   let lastSave
-  return (video, preview, force) => {
-    const { currentTime, duration, ended } = video
-    if (!Number.isFinite(currentTime) || !Number.isFinite(duration) || duration <= 0) return
-    const seconds = ended ? duration : Math.max(0, Math.min(currentTime, duration))
+  return ({ seconds, duration, preview }, force) => {
     const updatedAt = Date.now()
     if (lastSave && ((lastSave.seconds === seconds && lastSave.duration === duration)
         || (!force && updatedAt - lastSave.updatedAt < 5000))) return
 
-    const { sourceId, itemId, title, episodeId, episodeNumber, episodic, sourceName } = source
-    const entry = { sourceId, itemId, title, episodeId, episodeNumber, episodic, sourceName, seconds, duration, preview, updatedAt }
+    const { sourceId, itemId, title, episodeId, episodeNumber, episodeTitle, episodic, sourceName } = source
+    const entry = { sourceId, itemId, title, episodeId, episodeNumber, episodeTitle, episodic, sourceName, seconds, duration, preview, updatedAt }
+    if (nextEpisode) entry.nextEpisode = { id: nextEpisode.id, number: nextEpisode.number }
     lastSave = entry
     void stamp.then(async value => {
       if (value === null) return

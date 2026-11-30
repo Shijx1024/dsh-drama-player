@@ -1,4 +1,5 @@
 export const huangguoId = 'huangguo'
+export const hongguoId = 'hongguo'
 
 export function episodeKey({ sourceId, itemId, episodeId }) {
   return JSON.stringify([sourceId, itemId, episodeId])
@@ -9,27 +10,65 @@ export function catalogName(source, t) {
 }
 
 export function historySourceName(entry, sourceNames, t) {
-  return sourceNames.get(entry.sourceId) || entry.sourceName || t(entry.sourceId === huangguoId ? 'huangguoSource' : 'jsonSource')
+  const fallback = entry.sourceId === huangguoId ? 'huangguoSource'
+    : entry.sourceId === hongguoId ? 'hongguoSource' : 'jsonSource'
+  return sourceNames.get(entry.sourceId) || entry.sourceName || t(fallback)
 }
 
-export function huangguoSource(request) {
+function hostSeriesSource(id, label, invalidResponse, request) {
   return {
-    id: huangguoId,
-    label: 'huangguoSource',
+    id,
+    label,
     requiresConsent: true,
-    async list({ page, query }, signal) {
-      const result = await request({ operation: 'catalog', page, query }, signal)
-      return { ...result, items: result.items.map(item => ({ ...item, episodic: true })) }
+    async list({ page, query, ...options }, signal) {
+      const result = await request({ operation: 'catalog', page, query, ...options }, signal)
+      if (!Array.isArray(result?.items) || typeof result.hasMore !== 'boolean') throw new Error(invalidResponse)
+      const ids = new Set()
+      const items = result.items.map(item => {
+        const itemId = item?.id
+        const validId = typeof itemId === 'string' ? itemId.trim() : Number.isSafeInteger(itemId) && itemId > 0
+        if (!validId || ids.has(String(itemId)) || typeof item.title !== 'string' || !item.title.trim()) {
+          throw new Error(invalidResponse)
+        }
+        ids.add(String(itemId))
+        return { ...item, episodic: true }
+      })
+      return { ...result, items }
     },
     loadCover(id, signal) {
       return request({ operation: 'cover', id }, signal)
     },
     async episodes(itemId, signal) {
       const episodes = await request({ operation: 'episodes', id: itemId }, signal)
-      return episodes.map(episode => ({ ...episode, id: episode.number }))
+      if (!Array.isArray(episodes)) throw new Error(invalidResponse)
+      const numbers = new Set()
+      return episodes.map(episode => {
+        const number = episode?.number
+        if (!Number.isSafeInteger(number) || number < 1 || numbers.has(number)) throw new Error(invalidResponse)
+        numbers.add(number)
+        return { ...episode, title: title(episode.title), id: number }
+      })
     },
     resolve({ itemId, episodeId }, signal) {
       return request({ operation: 'play', id: itemId, episode: episodeId }, signal)
+    },
+  }
+}
+
+export function huangguoSource(request) {
+  return hostSeriesSource(huangguoId, 'huangguoSource', 'sourceChanged', request)
+}
+
+export function hongguoSource(request) {
+  const requestHongguo = (payload, signal) => request({ ...payload, source: hongguoId }, signal)
+  return {
+    ...hostSeriesSource(hongguoId, 'hongguoSource', 'hongguoChanged', requestHongguo),
+    account: requestHongguo,
+    filters(genre, signal) {
+      return requestHongguo({ operation: 'catalog-filters', genre }, signal)
+    },
+    resolve({ itemId, episodeId, quality, codecs }, signal, refresh) {
+      return requestHongguo({ operation: 'play', id: itemId, episode: episodeId, quality, codecs, refresh }, signal)
     },
   }
 }

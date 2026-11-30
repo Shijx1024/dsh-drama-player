@@ -5,6 +5,7 @@ import { IBack, IChevronUp, IClose, ICompress, IExpand, INext, IPlayF, IPrevious
 import { createMediaSession, requiresFreshMedia } from './media.js'
 import { nextEpisodeBufferState } from './next-episode.js'
 import { IconButton, PlaybackOptions } from './player-controls.jsx'
+import { PlaybackProgress } from './playback-progress.js'
 import { startPlaybackTiming } from './playback-timing.js'
 import { SeekBar } from './seek.jsx'
 import { useIdleControls } from './use-idle-controls.js'
@@ -18,8 +19,8 @@ export function createPlayerMedia(source, speculative) {
 export function MediaPlayer({
   player, playback, fullscreenArea, source, resume, intentAt, retryState, backLabel, setHistorySaveFailed, settingsError,
   episodes, previousEpisode, nextEpisode, preparation, watching, tabVisible, autoNext, setAutoNext,
-  volume, muted, speed, setVolume, setMuted, setSpeed,
-  onBrowse, onEpisode, onPrevious, onNext, onRetry, resolveMedia, t,
+  volume, muted, speed, setVolume, setMuted, setSpeed, qualityPreference,
+  onBrowse, onEpisode, onPrevious, onNext, onRetry, onQuality, resolveMedia, t,
 }) {
   const videoRef = useRef(null)
   const videoMount = useRef(null)
@@ -28,8 +29,7 @@ export function MediaPlayer({
   preferences.current = { volume, muted, speed }
   const saveProgress = useRef(null)
   const hasPlayed = useRef(false)
-  const resumeFrom = useRef(resume)
-  const checkpoint = useRef(resume)
+  const [progress] = useState(() => new PlaybackProgress(resume))
   const mediaPreview = useRef(false)
   const autoStartPending = useRef(retryState?.autoStart ?? true)
   const wantsPlay = useRef(autoStartPending.current)
@@ -53,7 +53,9 @@ export function MediaPlayer({
     fullscreenArea.current !== null && document.fullscreenElement === fullscreenArea.current)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [options, setOptions] = useState('')
+  const [rendition, setRendition] = useState(null)
   const [controlError, setControlError] = useState('')
+  const [taskInterrupted, setTaskInterrupted] = useState(false)
   const [phase, setPhase] = useState('loading')
   const [failure, setFailure] = useState('')
   const [waitVisible, setWaitVisible] = useState(false)
@@ -64,6 +66,7 @@ export function MediaPlayer({
 
   useImperativeHandle(playback, () => ({
     pauseForCompletion() {
+      if (visibleRef.current && wantsPlay.current && !videoRef.current?.ended) setTaskInterrupted(true)
       autoStartPending.current = false
       wantsPlay.current = false
       pausedForCompletion.current = true
@@ -88,7 +91,8 @@ export function MediaPlayer({
     const timing = startPlaybackTiming(intentAt)
     let session, frame
     timing('selection')
-    if (source.kind === 'catalog') saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
+    if (source.kind === 'catalog') saveProgress.current = trackWatchProgress(source, setHistorySaveFailed, nextEpisode)
+    window.addEventListener('pagehide', () => recordProgress(videoRef.current, true), { signal })
 
     async function open() {
       try {
@@ -97,7 +101,7 @@ export function MediaPlayer({
           if (session) timing('prepared-hit')
           else if (!signal.aborted) {
             const started = performance.now()
-            const resolved = await resolveMedia(source, signal, Boolean(retryState))
+            const resolved = await resolveMedia(source, signal, retryState?.refresh === true)
             if (signal.aborted) return
             timing('address-ready', started)
             session = createPlayerMedia(resolved)
@@ -122,6 +126,7 @@ export function MediaPlayer({
       videoRef.current = video
       mediaPreview.current = preview
       setPreview(preview)
+      setRendition(session.qualities ? { current: session.quality, options: session.qualities } : null)
       video.setAttribute('aria-label', source.title)
       const { volume, muted, speed } = preferences.current
       video.volume = volume
@@ -168,6 +173,7 @@ export function MediaPlayer({
         autoStartPending.current = false
         wantsPlay.current = false
         preparation.clear()
+        recordProgress(videoRef.current, true)
         videoRef.current?.pause()
       }
       setPageVisible(!document.hidden)
@@ -200,7 +206,7 @@ export function MediaPlayer({
     const resumed = watching && !wasWatching.current
     wasWatching.current = watching
     if (!resumed || !visible || failure || pausedForCompletion.current) return
-    if (saveProgress.current) saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
+    if (saveProgress.current) saveProgress.current = trackWatchProgress(source, setHistorySaveFailed, nextEpisode)
     if (phase === 'loading' || !videoRef.current) {
       autoStartPending.current = true
       wantsPlay.current = true
@@ -212,7 +218,8 @@ export function MediaPlayer({
       const grid = episodeGrid.current
       const current = grid.querySelector('[aria-current]')
       if (current) {
-        grid.scrollTop = current.getBoundingClientRect().top - grid.getBoundingClientRect().top
+        const below = current.getBoundingClientRect().bottom - grid.getBoundingClientRect().bottom
+        if (below > 0) grid.scrollTop += below
         current.focus({ preventScroll: true })
       }
     }
@@ -242,7 +249,9 @@ export function MediaPlayer({
   }
 
   function recordProgress(video, force) {
-    if (hasPlayed.current) saveProgress.current?.(video, mediaPreview.current, force)
+    if (!hasPlayed.current) return
+    if (video && !failed.current) progress.capture(video, mediaPreview.current)
+    if (progress.position) saveProgress.current?.(progress.position, force)
   }
 
   const playing = phase === 'playing' || phase === 'starting' || phase === 'buffering'
@@ -256,7 +265,8 @@ export function MediaPlayer({
     autoStartPending.current = false
     if (video.paused) {
       pausedForCompletion.current = false
-      if (saveProgress.current) saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
+      setTaskInterrupted(false)
+      if (saveProgress.current) saveProgress.current = trackWatchProgress(source, setHistorySaveFailed, nextEpisode)
       play(video)
     } else {
       wantsPlay.current = false
@@ -267,9 +277,10 @@ export function MediaPlayer({
 
   function seek(position) {
     const video = videoRef.current
-    if (video && Number.isFinite(video.duration)) {
+    if (video && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0) {
       preparation.clear()
-      video.currentTime = Math.max(0, Math.min(position, video.duration))
+      progress.seek(video, position, mediaPreview.current)
+      setTime(progress.position.seconds)
     }
   }
 
@@ -330,17 +341,30 @@ export function MediaPlayer({
 
   function retry(automatic) {
     preparation.clear()
-    onRetry(checkpoint.current, {
+    onRetry(progress.position, {
       autoStart: visibleRef.current && wantsPlay.current,
       completionPaused: pausedForCompletion.current,
       automatic,
+      refresh: true,
+    })
+  }
+
+  function switchQuality(quality) {
+    const video = videoRef.current
+    if (!video || quality === qualityPreference) return
+    if (!video.ended) progress.capture(video, mediaPreview.current)
+    preparation.clear()
+    onQuality(quality, progress.position, {
+      autoStart: visibleRef.current && wantsPlay.current && !video.ended,
+      completionPaused: pausedForCompletion.current,
+      refresh: false,
     })
   }
 
   function handleFailure(reason, status, nativeNetwork = false) {
     if (failed.current) return
     const video = videoRef.current
-    if (video && !video.error) updateCheckpoint(video)
+    if (video) progress.capture(video, mediaPreview.current)
     failed.current = true
     const recoverable = nativeNetwork || requiresFreshMedia(status)
     if (source.kind === 'catalog' && recoverable && visibleRef.current && !retryState?.automatic) {
@@ -359,37 +383,23 @@ export function MediaPlayer({
     }
   }
 
-  function updateCheckpoint(video) {
-    if (Number.isFinite(video.duration) && video.duration > 0) {
-      checkpoint.current = { seconds: video.currentTime, duration: video.duration, preview: mediaPreview.current }
-    }
+  function updateTimeline(video) {
+    if (progress.restore(video, mediaPreview.current)) setTime(progress.position.seconds)
+    setDuration(video.duration)
+    updateBuffer(video)
   }
 
   handlers.current = {
     failure: handleFailure,
     events: {
-      loadedmetadata(video) {
-        const position = resumeFrom.current
-        resumeFrom.current = null
-        if (position && position.preview === mediaPreview.current && position.seconds < position.duration
-            && position.seconds < video.duration) {
-          video.currentTime = position.seconds
-          setTime(position.seconds)
-        }
-        setDuration(video.duration)
-        updateBuffer(video)
-      },
-      durationchange(video) {
-        setDuration(video.duration)
-        updateBuffer(video)
-      },
+      loadedmetadata: updateTimeline,
+      durationchange: updateTimeline,
       progress(video) {
         updateBuffer(video)
         prepareNext(video)
       },
       timeupdate(video) {
-        if (!video.error && !failed.current) updateCheckpoint(video)
-        setTime(video.currentTime)
+        if (!video.error && !failed.current && !video.seeking && video.readyState >= 2) setTime(video.currentTime)
         if (!video.paused) {
           recordProgress(video, false)
           prepareNext(video)
@@ -397,7 +407,6 @@ export function MediaPlayer({
       },
       seeking: waiting,
       seeked(video) {
-        updateCheckpoint(video)
         recordProgress(video, true)
         if (!video.paused && video.readyState >= 3) setPhase('playing')
       },
@@ -436,7 +445,8 @@ export function MediaPlayer({
       },
       error(video) {
         const { error } = video
-        if (error && error.code !== 1) handleFailure('mediaError', undefined, error.code === 2)
+        if (error && error.code !== 1) handleFailure('mediaError', undefined,
+          error.code === 2 || (error.code === 4 && Boolean(onQuality)))
       },
     },
   }
@@ -470,6 +480,7 @@ export function MediaPlayer({
           <span>{hasEpisodes ? t('episodeLabel').replace('{number}', source.episodeNumber) : t(source.kind === 'file' ? 'debugTitle' : 'player')}</span>
           <PlaybackOptions open={options} setOpen={setOptions}
             speed={speed} volume={muted ? 0 : volume} autoNext={autoNext} hasEpisodes={hasEpisodes}
+            rendition={rendition} qualityPreference={qualityPreference} onQuality={onQuality ? switchQuality : undefined}
             onRate={setSpeed} onVolume={setVolume} onAutoNext={setAutoNext} t={t}
           />
         </header>
@@ -503,6 +514,7 @@ export function MediaPlayer({
           <div className="djp-watch-info">
             <div className="djp-playing-title">
               {(controlError || settingsError) && <p className="djp-control-error" role="status">{t(controlError || settingsError)}</p>}
+              {taskInterrupted && !failure && !playing && <p className="djp-control-error" role="status">{t('taskPaused')}</p>}
               {preview && <span className="djp-preview">{t('sourcePreview')}</span>}
               <h2 title={source.title}>{source.title}</h2>
               {source.episodeTitle && <p title={source.episodeTitle}>{source.episodeTitle}</p>}
