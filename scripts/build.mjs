@@ -1,4 +1,4 @@
-import { mkdir, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import manifest from '../package.json' with { type: 'json' }
@@ -28,6 +28,19 @@ const client = [
   '})',
 ].join('\n')
 
-await mkdir(new URL('dist/', root), { recursive: true })
-await writeFile(new URL('dist/client.js', root), client)
-await copyFile(new URL('node_modules/hls.js/LICENSE', root), new URL('dist/LICENSE-hls.js.txt', root))
+const clientFile = new URL('dist/client.js', root)
+const licenseFile = new URL('dist/LICENSE-hls.js.txt', root)
+const sourceLicense = new URL('node_modules/hls.js/LICENSE', root)
+if (process.argv.includes('--check')) {
+  const [builtClient, builtLicense, license] = await Promise.all([
+    readFile(clientFile, 'utf8'), readFile(licenseFile, 'utf8'), readFile(sourceLicense, 'utf8'),
+  ])
+  if (builtClient !== client || builtLicense !== license) {
+    throw new Error('Build artifacts are out of date. Run npm run build and include dist/ in the change.')
+  }
+  console.log('Build artifacts are up to date.')
+} else {
+  await mkdir(new URL('dist/', root), { recursive: true })
+  await writeFile(clientFile, client)
+  await copyFile(sourceLicense, licenseFile)
+}

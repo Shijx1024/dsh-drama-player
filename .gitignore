@@ -1,6 +1,5 @@
 node_modules/
 work/
-dist/
 *.tgz
 .env
 .env.*
