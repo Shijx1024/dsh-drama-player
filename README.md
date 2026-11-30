@@ -2,17 +2,15 @@
 
 在 DeepSeek Harness Desktop 的会话右侧栏观看视频。可浏览黄果短剧、红果短剧和多个自有目录，播放画面随侧栏大小调整，支持原比例播放、倍速、选集和全屏。
 
-## 构建和安装
+## 安装
 
-使用 Node.js 22 或更新版本，以及 DSH Desktop `0.2.2-rc.5`。在项目根目录运行以下命令。
+需要 Windows x64 和 DSH Desktop `0.2.2-rc.5`。克隆仓库后，直接在 DSH 中添加插件，无需安装 Node.js 或运行构建命令。
 
 ```powershell
-npm ci
-npm test
-npm run build
+git clone https://github.com/Shijx1024/dsh-plugin-djplayer.git
 ```
 
-1. 在 DSH Desktop 打开 **插件 → 添加插件**，选择项目根目录。
+1. 在 DSH Desktop 打开 **插件 → 添加插件**，选择克隆得到的 `dsh-plugin-djplayer` 目录。
 2. 打开会话的右侧栏，在侧栏入口中选择 **DeepSeek娘播放器**。点击首页的「观看历史」查找看过的分集，或从「继续观看」直接续播。
 3. 在 **视频来源** 点击对应的长条入口，再从封面目录选择视频。黄果短剧需要先确认年龄。红果短剧默认关闭，在 **来源设置** 里打开并登录账号即可使用。目录支持按标题搜索和翻页。
 4. 将焦点放在播放画面上时，空格播放或暂停，左右方向键快退或快进 5 秒，M 切换静音，F 切换全屏。音量、静音、倍速和自动连播设置保存在本机。
@@ -69,7 +67,9 @@ npm run build
 
 ## 本地调试
 
-使用 `npm run build -- --debug` 构建，重启 DSH Desktop 后，视频目录底部会出现本地视频选择器。运行 `npm run build` 可恢复普通版本。
+仓库包含可直接安装的前端构建产物。开发时使用 Node.js 22 或更新版本，运行 `npm ci` 安装依赖；修改前端后运行 `npm run build`，并将更新后的 `dist/` 一并提交。运行 `npm run check:build` 可以检查构建产物是否与源码一致。
+
+使用 `npm run build -- --debug` 构建，重启 DSH Desktop 后，视频目录底部会出现本地视频选择器。运行 `npm run build` 可恢复普通版本；提交前请确保恢复普通版本。
 
 调试构建在开发者控制台记录 `[DJPlayer playback]`，可查看取流耗时、首帧和下一集预取命中。日志仅使用临时编号和时间，不记录媒体链接或凭据。
 
