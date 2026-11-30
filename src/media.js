@@ -3,7 +3,11 @@ export function localSource(file) {
   return { kind: 'file', title: file.name, file }
 }
 
-export function attachMedia(video, source, Hls, onError) {
+export function requiresFreshMedia(status) {
+  return [401, 403, 404, 410].includes(status)
+}
+
+export function attachMedia(video, source, Hls, onError, { speculative = false } = {}) {
   const objectUrl = source.kind === 'file' ? URL.createObjectURL(source.file) : null
   const url = objectUrl ?? source.url
   let hls
@@ -16,16 +20,20 @@ export function attachMedia(video, source, Hls, onError) {
   }
 
   if (source.kind === 'hls' && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: false })
+    hls = new Hls({ enableWorker: false, ...(speculative && {
+      maxBufferLength: 4, maxMaxBufferLength: 8, maxBufferSize: 4 * 1024 * 1024,
+    }) })
     hls.on(Hls.Events.ERROR, (_event, error) => {
-      if (!hls || !error.fatal) return
+      const network = error.type === Hls.ErrorTypes.NETWORK_ERROR
+      const status = network ? error.response?.code : undefined
+      if (!hls || (!error.fatal && !requiresFreshMedia(status))) return
       if (error.type === Hls.ErrorTypes.MEDIA_ERROR && !triedRecovery) {
         triedRecovery = true
         hls.recoverMediaError()
         return
       }
+      onError(network ? 'hlsNetworkError' : 'mediaError', status)
       destroyHls()
-      onError(error.type === Hls.ErrorTypes.NETWORK_ERROR ? 'hlsNetworkError' : 'mediaError')
     })
     hls.attachMedia(video)
     hls.loadSource(url)
@@ -35,12 +43,64 @@ export function attachMedia(video, source, Hls, onError) {
     onError('hlsUnavailable')
   }
 
-  return () => {
+  const release = () => {
     destroyHls()
     video.pause()
     video.removeAttribute('src')
     video.load()
     if (objectUrl) URL.revokeObjectURL(objectUrl)
+  }
+  release.rest = () => {
+    hls?.stopLoad()
+    video.preload = 'metadata'
+  }
+  release.activate = () => {
+    if (hls && speculative) {
+      const { DefaultConfig } = Hls
+      hls.config.maxBufferLength = DefaultConfig.maxBufferLength
+      hls.config.maxMaxBufferLength = DefaultConfig.maxMaxBufferLength
+      hls.config.maxBufferSize = DefaultConfig.maxBufferSize
+      if (!hls.loadingEnabled) hls.startLoad(video.currentTime)
+    }
+    video.preload = 'auto'
+  }
+  return release
+}
+
+export function bufferedAhead(video) {
+  const { buffered, currentTime } = video
+  for (let i = 0; i < buffered.length; i++) {
+    if (buffered.start(i) <= currentTime + 0.05 && buffered.end(i) > currentTime) {
+      return buffered.end(i) - currentTime
+    }
+  }
+  return 0
+}
+
+export function createMediaSession(source, Hls, speculative) {
+  const video = document.createElement('video')
+  video.playsInline = true
+  video.preload = speculative ? 'auto' : 'metadata'
+  let failure, reportFailure
+  const release = attachMedia(video, source, Hls, (reason, status) => {
+    failure = { reason, status }
+    reportFailure?.(failure)
+  }, { speculative })
+  return {
+    video,
+    preview: Boolean(source.preview),
+    get failed() { return Boolean(failure || video.error) },
+    onFailure(handler) {
+      reportFailure = handler
+      if (failure) handler(failure)
+    },
+    rest: release.rest,
+    activate: release.activate,
+    dispose() {
+      reportFailure = undefined
+      release()
+      video.remove()
+    },
   }
 }
 

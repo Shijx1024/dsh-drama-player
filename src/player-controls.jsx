@@ -1,5 +1,5 @@
 // Playback controls adapted from HGhub's PlayerControls.tsx (revision 1d6cc47).
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useRef } from 'react'
 import { ICheck, IMore, ISpeed } from './hghub-icons.jsx'
 
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -13,8 +13,7 @@ export function IconButton({ label, shortcut, children, ...props }) {
   )
 }
 
-export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, onVolume, onAutoNext, t }) {
-  const [open, setOpen] = useState('')
+export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, onVolume, onAutoNext, open, setOpen, t }) {
   const slot = useRef(null)
   const speedTrigger = useRef(null)
   const moreTrigger = useRef(null)
@@ -23,11 +22,11 @@ export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, 
   useEffect(() => {
     if (!open) return
     function outside(event) {
-      if (!slot.current.contains(event.target)) setOpen('')
+      if (!slot.current?.contains(event.target)) setOpen('')
     }
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
-  }, [open])
+  }, [open, setOpen])
 
   function close() {
     const trigger = open === 'speed' ? speedTrigger : moreTrigger

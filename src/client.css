@@ -168,10 +168,20 @@
 .djp-debug input { max-width: 100%; font: inherit; }
 .djp-debug p { margin-top: 6px; color: var(--djp-muted); }
 
-.djp-player, .djp-stage { position: absolute; inset: 0; overflow: hidden; }
+.djp-player, .djp-stage, .djp-video-mount, .djp-swipe-neighbor { position: absolute; inset: 0; overflow: hidden; }
 .djp-player:focus { outline: none; }
 .djp-player:focus-visible { box-shadow: inset 0 0 0 2px var(--djp-focus); }
 .djp-stage { background: var(--djp-screen); }
+.djp-video-mount { background: var(--djp-screen); }
+.djp-swipe-neighbor {
+  display: grid;
+  place-items: center;
+  background: var(--djp-screen);
+  color: var(--djp-muted);
+}
+.djp-video-mount[data-settling], .djp-swipe-neighbor[data-settling] {
+  transition: transform 220ms cubic-bezier(.2, .7, .2, 1);
+}
 .djp-stage video {
   position: absolute;
   inset: 0;
@@ -186,6 +196,19 @@
   position: absolute;
   inset-inline: 0;
   pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.djp-stage[data-idle] :is(.djp-watch-head, .djp-watch-foot):not(:focus-within) {
+  opacity: 0;
+}
+
+.djp-stage[data-idle] :is(.djp-watch-head, .djp-watch-foot):not(:focus-within) * {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .djp-watch-head, .djp-watch-foot { transition: none; }
 }
 
 .djp-watch-head {
@@ -245,7 +268,7 @@
 .djp-volume-setting input { width: 100%; min-width: 0; }
 .djp-next-setting input { margin: 0; }
 
-.djp .djp-stage-toggle { position: absolute; inset: 0; width: 100%; height: 100%; }
+.djp .djp-stage-toggle { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 .djp-stage-play, .djp-stage-message {
   position: absolute;
   top: 44%;

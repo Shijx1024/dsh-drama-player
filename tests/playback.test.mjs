@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { attachMedia, localSource, seekAt } from '../src/media.js'
+import { NextEpisode, nextEpisodeBufferState } from '../src/next-episode.js'
 import { turnCompletionProjection } from '../src/turn-completion.js'
 
 const playlist = { kind: 'hls', url: 'https://media.example.test/playlist.m3u8' }
@@ -86,6 +87,123 @@ test('MSE takes precedence over tentative native HLS and cleans up on failure', 
   engine.emit({ fatal: true, type: 'network' })
   assert.equal(engine.destroys, 1)
   assert.deepEqual(failures, ['hlsNetworkError'])
+})
+
+test('an expired HLS resource is reported before destroying buffered media or retrying the stale URL', () => {
+  const { Hls, getEngine } = mockHls()
+  const results = []
+  const release = attachMedia(videoStub(), playlist, Hls, (reason, status) => {
+    results.push({ reason, status, destroyed: getEngine().destroys })
+  })
+  getEngine().emit({ fatal: false, type: 'network', response: { code: 403 } })
+  assert.deepEqual(results, [{ reason: 'hlsNetworkError', status: 403, destroyed: undefined }])
+  release()
+  assert.equal(getEngine().destroys, 1)
+})
+
+function testSession() {
+  const video = Object.assign(new EventTarget(), {
+    currentTime: 0, duration: 30, readyState: 0,
+    buffered: { length: 0, start: () => 0, end: () => 4 },
+  })
+  return {
+    video,
+    onFailure(callback) { this.fail = callback },
+    rest() { this.rested = true },
+    dispose() { this.disposed = true },
+  }
+}
+
+test('next episode promotion reuses the buffered element and stops speculative listeners', async t => {
+  const session = testSession()
+  const requests = []
+  const next = new NextEpisode(async payload => { requests.push(payload); return playlist }, () => session)
+  t.after(() => next.clear())
+  next.offer(20, 2)
+  next.offer(20, 2)
+  await Promise.resolve()
+  assert.equal(requests.length, 1)
+  assert.equal(session.rested, undefined)
+  session.video.readyState = 3
+  session.video.buffered.length = 1
+  session.video.dispatchEvent(new Event('progress'))
+  assert.equal(session.rested, true)
+  assert.equal(await next.take(20, 2, new AbortController().signal), session)
+  session.video.dispatchEvent(new Event('error'))
+  next.clear()
+  assert.equal(session.disposed, undefined)
+  assert.equal(await next.take(20, 2, new AbortController().signal), undefined)
+})
+
+test('the final time update preserves the next episode until automatic advance', () => {
+  const { video } = testSession()
+  assert.equal(nextEpisodeBufferState(video), 'low')
+  video.currentTime = 29.92
+  assert.equal(nextEpisodeBufferState(video), 'finishing')
+  video.seeking = true
+  assert.equal(nextEpisodeBufferState(video), 'low')
+})
+
+test('stopping speculation aborts stale resolution and blocks an immediate retry', async t => {
+  const pending = Promise.withResolvers()
+  let signal, calls = 0, now = 1000
+  const next = new NextEpisode((_payload, requestSignal) => {
+    signal = requestSignal
+    calls++
+    return pending.promise
+  }, () => assert.fail('Cancelled speculation attached a source'), () => now)
+  t.after(() => next.clear())
+  next.offer(21, 3)
+  next.clear()
+  assert.equal(signal.aborted, true)
+  next.offer(21, 3)
+  assert.equal(calls, 1)
+  pending.resolve(playlist)
+  assert.equal(await next.take(21, 3, new AbortController().signal), undefined)
+  now += 11_000
+  next.offer(21, 3)
+  next.clear()
+  assert.equal(calls, 2)
+})
+
+test('promotion can take an in-flight request and abort it with foreground ownership', async t => {
+  const pending = Promise.withResolvers()
+  const session = testSession()
+  let preload, signal
+  const next = new NextEpisode((_payload, requestSignal) => { signal = requestSignal; return pending.promise },
+    (_source, speculative) => { preload = speculative; return session })
+  t.after(() => next.clear())
+  next.offer(21, 3)
+  const foreground = new AbortController()
+  const claimed = next.take(21, 3, foreground.signal)
+  next.clear()
+  assert.equal(signal.aborted, false)
+  pending.resolve(playlist)
+  assert.equal(await claimed, session)
+  assert.equal(preload, false)
+  assert.equal(session.rested, undefined)
+
+  const owned = Promise.withResolvers()
+  const cancellable = new NextEpisode((_payload, requestSignal) => { signal = requestSignal; return owned.promise },
+    () => assert.fail('An aborted foreground navigation attached a source'))
+  cancellable.offer(20, 2)
+  const abandoned = cancellable.take(20, 2, foreground.signal)
+  foreground.abort()
+  assert.equal(signal.aborted, true)
+  owned.resolve(playlist)
+  assert.equal(await abandoned, undefined)
+})
+
+test('a prepared episode nearing expiry is released and must be resolved fresh', async t => {
+  let now = 0
+  const session = testSession()
+  const next = new NextEpisode(async () => playlist, () => session, () => now)
+  t.after(() => next.clear())
+  next.offer(21, 3)
+  await Promise.resolve()
+  now = 86_000
+  assert.equal(await next.take(21, 3, new AbortController().signal), undefined)
+  assert.equal(session.disposed, true)
 })
 
 test('seek positions clamp to the track and skip live or unloaded timelines', () => {

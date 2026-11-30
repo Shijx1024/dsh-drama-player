@@ -2,30 +2,47 @@ import React, { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, 
 import Hls from 'hls.js/light'
 import { EpisodeList } from './catalog.jsx'
 import { IBack, IChevronUp, IClose, ICompress, IExpand, INext, IPlayF, IPrevious, IVol, IVolMute } from './hghub-icons.jsx'
-import { attachMedia } from './media.js'
+import { createMediaSession, requiresFreshMedia } from './media.js'
+import { nextEpisodeBufferState } from './next-episode.js'
 import { IconButton, PlaybackOptions } from './player-controls.jsx'
+import { startPlaybackTiming } from './playback-timing.js'
 import { SeekBar } from './seek.jsx'
+import { useIdleControls } from './use-idle-controls.js'
+import { useVerticalSwipe } from './use-vertical-swipe.js'
 import { trackWatchProgress } from './watch-history.js'
 
+export function createPlayerMedia(source, speculative) {
+  return createMediaSession(source, Hls, speculative)
+}
+
 export function MediaPlayer({
-  player, playback, fullscreenArea, source, resume, historyOpen, setHistorySaveFailed,
-  episodes, watching, tabVisible, autoNext, setAutoNext,
+  player, playback, fullscreenArea, source, resume, intentAt, retryState, historyOpen, setHistorySaveFailed,
+  episodes, previousEpisode, nextEpisode, preparation, watching, tabVisible, autoNext, setAutoNext,
   volume, muted, speed, setVolume, setMuted, setSpeed,
   onBrowse, onEpisode, onPrevious, onNext, onRetry, requestSource, t,
 }) {
   const videoRef = useRef(null)
+  const videoMount = useRef(null)
+  const handlers = useRef(null)
+  const preferences = useRef(null)
+  preferences.current = { volume, muted, speed }
   const saveProgress = useRef(null)
   const hasPlayed = useRef(false)
   const resumeFrom = useRef(resume)
+  const checkpoint = useRef(resume)
   const mediaPreview = useRef(false)
-  const autoStartPending = useRef(true)
-  const pausedForCompletion = useRef(false)
+  const autoStartPending = useRef(retryState?.autoStart ?? true)
+  const wantsPlay = useRef(autoStartPending.current)
+  const pausedForCompletion = useRef(retryState?.completionPaused ?? false)
+  const failed = useRef(false)
+  const touchWake = useRef(false)
   const overlay = useRef(null)
   const episodeTrigger = useRef(null)
   const episodeGrid = useRef(null)
   const sheetId = useId()
   const wasWatching = useRef(watching)
-  const visible = watching && tabVisible
+  const [pageVisible, setPageVisible] = useState(() => !document.hidden)
+  const visible = watching && tabVisible && pageVisible
   const visibleRef = useRef(visible)
   visibleRef.current = visible
   const [time, setTime] = useState(0)
@@ -35,42 +52,108 @@ export function MediaPlayer({
   const [fullscreen, setFullscreen] = useState(() =>
     fullscreenArea.current !== null && document.fullscreenElement === fullscreenArea.current)
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [options, setOptions] = useState('')
   const [controlError, setControlError] = useState('')
   const [phase, setPhase] = useState('loading')
   const [failure, setFailure] = useState('')
+  const [idle, wakeControls] = useIdleControls(visible && phase === 'playing'
+    && !sheetOpen && !options && !controlError && !failure)
+  const swipe = useVerticalSwipe(visible && !sheetOpen && !options && !failure && phase !== 'loading', onPrevious, onNext)
 
   useImperativeHandle(playback, () => ({
     pauseForCompletion() {
       autoStartPending.current = false
+      wantsPlay.current = false
       pausedForCompletion.current = true
+      preparation.clear()
       const video = videoRef.current
-      if (!video.paused) video.pause()
+      if (video && !video.paused) video.pause()
     },
-  }), [])
+  }), [preparation])
 
   useEffect(() => {
-    const video = videoRef.current
-    if (source.kind !== 'upstream') return attachMedia(video, source, Hls, setFailure)
-    saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
     const controller = new AbortController()
-    let release
-    requestSource({ operation: 'play', id: source.seriesId, episode: source.episode }, controller.signal)
-      .then(resolved => {
-        if (controller.signal.aborted) return
-        mediaPreview.current = resolved.preview
-        setPreview(resolved.preview)
-        release = attachMedia(video, resolved, Hls, setFailure)
-      })
-      .catch(error => { if (!controller.signal.aborted) setFailure(error.message) })
-    return () => {
-      recordProgress(video, true)
-      controller.abort()
-      release?.()
+    const { signal } = controller
+    const timing = startPlaybackTiming(intentAt)
+    let session, frame
+    timing('selection')
+    if (source.kind === 'upstream') saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
+
+    async function open() {
+      try {
+        if (source.kind === 'upstream') {
+          session = await preparation.take(source.seriesId, source.episode, signal)
+          if (session) timing('prepared-hit')
+          else if (!signal.aborted) {
+            const started = performance.now()
+            const resolved = await requestSource({ operation: 'play', id: source.seriesId, episode: source.episode }, signal)
+            if (signal.aborted) return
+            timing('address-ready', started)
+            session = createPlayerMedia(resolved)
+          }
+        } else {
+          preparation.clear()
+          session = createPlayerMedia(source)
+        }
+      } catch (error) {
+        if (!signal.aborted) handlers.current.failure(error.message)
+        return
+      }
+      if (signal.aborted) {
+        session?.dispose()
+        return
+      }
+
+      const { video, preview } = session
+      videoRef.current = video
+      mediaPreview.current = preview
+      setPreview(preview)
+      video.setAttribute('aria-label', source.title)
+      const { volume, muted, speed } = preferences.current
+      video.volume = volume
+      video.muted = muted
+      video.playbackRate = speed
+      for (const type of Object.keys(handlers.current.events)) {
+        video.addEventListener(type, () => handlers.current.events[type](video), { signal })
+      }
+      session.onFailure(({ reason, status }) => handlers.current.failure(reason, status))
+      timing('media-load')
+      const firstFrame = () => timing('first-frame')
+      if (video.requestVideoFrameCallback) frame = video.requestVideoFrameCallback(firstFrame)
+      else if (video.readyState >= 2) firstFrame()
+      else video.addEventListener('loadeddata', firstFrame, { once: true, signal })
+      videoMount.current.append(video)
+      session.activate()
+      if (video.readyState >= 1) handlers.current.events.loadedmetadata(video)
+      if (video.readyState >= 3) handlers.current.events.canplay(video)
+      if (video.error) handlers.current.events.error(video)
     }
-  }, [source, requestSource])
-  useEffect(() => { videoRef.current.volume = volume }, [volume])
-  useEffect(() => { videoRef.current.muted = muted }, [muted])
-  useEffect(() => { videoRef.current.playbackRate = speed }, [speed])
+    void open()
+    return () => {
+      if (session) recordProgress(session.video, true)
+      controller.abort()
+      videoRef.current = null
+      if (frame !== undefined) session.video.cancelVideoFrameCallback(frame)
+      session?.dispose()
+    }
+  }, [source, intentAt, requestSource, preparation])
+  useEffect(() => { if (videoRef.current) videoRef.current.volume = volume }, [volume])
+  useEffect(() => { if (videoRef.current) videoRef.current.muted = muted }, [muted])
+  useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = speed }, [speed])
+  useEffect(() => {
+    function changed() {
+      if (document.hidden) {
+        visibleRef.current = false
+        autoStartPending.current = false
+        wantsPlay.current = false
+        preparation.clear()
+        videoRef.current?.pause()
+      }
+      setPageVisible(!document.hidden)
+    }
+    document.addEventListener('visibilitychange', changed)
+    return () => document.removeEventListener('visibilitychange', changed)
+  }, [preparation])
   useEffect(() => {
     function changed() { setFullscreen(document.fullscreenElement === fullscreenArea.current) }
     changed()
@@ -80,17 +163,27 @@ export function MediaPlayer({
   useEffect(() => {
     if (!visible) {
       autoStartPending.current = false
-      recordProgress(videoRef.current, true)
-      videoRef.current.pause()
+      wantsPlay.current = false
+      preparation.clear()
+      const video = videoRef.current
+      if (video) {
+        recordProgress(video, true)
+        video.pause()
+      }
     }
-  }, [visible])
+  }, [visible, preparation])
+  useEffect(() => {
+    if (!autoNext || sheetOpen || options) preparation.clear()
+  }, [autoNext, sheetOpen, options, preparation])
   useLayoutEffect(() => {
     const resumed = watching && !wasWatching.current
     wasWatching.current = watching
-    if (!resumed || !visible || failure) return
+    if (!resumed || !visible || failure || pausedForCompletion.current) return
     if (saveProgress.current) saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
-    if (phase === 'loading') autoStartPending.current = true
-    else if (videoRef.current.paused) play(videoRef.current)
+    if (phase === 'loading' || !videoRef.current) {
+      autoStartPending.current = true
+      wantsPlay.current = true
+    } else if (videoRef.current.paused) play(videoRef.current)
   }, [watching, visible, phase, failure])
   useLayoutEffect(() => {
     overlay.current.inert = sheetOpen
@@ -105,19 +198,21 @@ export function MediaPlayer({
   }, [sheetOpen])
 
   function play(video) {
-    pausedForCompletion.current = false
+    wantsPlay.current = true
     setPhase('buffering')
     video.play().catch(error => {
-      if (videoRef.current !== video || !visibleRef.current || error.name === 'AbortError') return
+      if (videoRef.current !== video || !visibleRef.current || !wantsPlay.current || error.name === 'AbortError') return
       if (error.name === 'NotAllowedError') {
+        wantsPlay.current = false
         setPhase('clickToPlay')
       } else {
-        setFailure(previous => previous || 'mediaError')
+        handleFailure('mediaError')
       }
     })
   }
 
   function readyToPlay(video) {
+    if (failed.current) return
     setPhase(current => current === 'loading' ? 'ready' : current)
     if (autoStartPending.current && visibleRef.current) {
       autoStartPending.current = false
@@ -136,15 +231,25 @@ export function MediaPlayer({
   function toggle() {
     if (failure || phase === 'loading' || !visibleRef.current) return
     const video = videoRef.current
+    if (!video) return
+    autoStartPending.current = false
     if (video.paused) {
+      pausedForCompletion.current = false
       if (saveProgress.current) saveProgress.current = trackWatchProgress(source, setHistorySaveFailed)
       play(video)
-    } else video.pause()
+    } else {
+      wantsPlay.current = false
+      preparation.clear()
+      video.pause()
+    }
   }
 
   function seek(position) {
     const video = videoRef.current
-    if (Number.isFinite(video.duration)) video.currentTime = Math.max(0, Math.min(position, video.duration))
+    if (video && Number.isFinite(video.duration)) {
+      preparation.clear()
+      video.currentTime = Math.max(0, Math.min(position, video.duration))
+    }
   }
 
   function mute() {
@@ -177,8 +282,8 @@ export function MediaPlayer({
         || event.target.closest('input, button, select, textarea, a')) return
     switch (event.key.toLowerCase()) {
       case ' ': toggle(); break
-      case 'arrowleft': seek(videoRef.current.currentTime - 5); break
-      case 'arrowright': seek(videoRef.current.currentTime + 5); break
+      case 'arrowleft': if (videoRef.current) seek(videoRef.current.currentTime - 5); break
+      case 'arrowright': if (videoRef.current) seek(videoRef.current.currentTime + 5); break
       case 'm': mute(); break
       case 'f': void toggleFullscreen(); break
       default: return
@@ -192,68 +297,151 @@ export function MediaPlayer({
     setBuffered(ranges.length && Number.isFinite(size) && size > 0 ? Math.min(1, ranges.end(ranges.length - 1) / size) : 0)
   }
 
+  function prepareNext(video) {
+    if (!nextEpisode || !autoNext || sheetOpen || options || !visibleRef.current || !hasPlayed.current
+        || video.paused || video.ended || video.seeking || video.readyState < 3 || failed.current) return
+    const buffer = nextEpisodeBufferState(video)
+    if (buffer === 'ready') {
+      preparation.offer(source.seriesId, nextEpisode.number)
+    } else if (buffer === 'low') {
+      preparation.clear()
+    }
+  }
+
+  function retry(automatic) {
+    preparation.clear()
+    onRetry(checkpoint.current, {
+      autoStart: visibleRef.current && wantsPlay.current,
+      completionPaused: pausedForCompletion.current,
+      automatic,
+    })
+  }
+
+  function handleFailure(reason, status, nativeNetwork = false) {
+    if (failed.current) return
+    const video = videoRef.current
+    if (video && !video.error) updateCheckpoint(video)
+    failed.current = true
+    const recoverable = nativeNetwork || requiresFreshMedia(status)
+    if (source.kind === 'upstream' && recoverable && visibleRef.current && !retryState?.automatic) {
+      retry(true)
+    } else {
+      preparation.clear()
+      autoStartPending.current = false
+      setFailure(reason)
+    }
+  }
+
+  function waiting(video) {
+    if (!video.paused) {
+      if (nextEpisodeBufferState(video) !== 'finishing') preparation.clear()
+      setPhase('buffering')
+    }
+  }
+
+  function updateCheckpoint(video) {
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      checkpoint.current = { seconds: video.currentTime, duration: video.duration, preview: mediaPreview.current }
+    }
+  }
+
+  handlers.current = {
+    failure: handleFailure,
+    events: {
+      loadedmetadata(video) {
+        const position = resumeFrom.current
+        resumeFrom.current = null
+        if (position && position.preview === mediaPreview.current && position.seconds < position.duration
+            && position.seconds < video.duration) {
+          video.currentTime = position.seconds
+          setTime(position.seconds)
+        }
+        setDuration(video.duration)
+        updateBuffer(video)
+        setPhase(current => current === 'loading' ? 'ready' : current)
+      },
+      durationchange(video) {
+        setDuration(video.duration)
+        updateBuffer(video)
+      },
+      progress(video) {
+        updateBuffer(video)
+        prepareNext(video)
+      },
+      timeupdate(video) {
+        if (!video.error && !failed.current) updateCheckpoint(video)
+        setTime(video.currentTime)
+        if (!video.paused) {
+          recordProgress(video, false)
+          prepareNext(video)
+        }
+      },
+      seeking: waiting,
+      seeked(video) {
+        updateCheckpoint(video)
+        recordProgress(video, true)
+        if (!video.paused && video.readyState >= 3) setPhase('playing')
+      },
+      canplay: readyToPlay,
+      play(video) {
+        if (!visibleRef.current || !wantsPlay.current) video.pause()
+        else setPhase('buffering')
+      },
+      playing(video) {
+        if (!visibleRef.current || !wantsPlay.current) {
+          video.pause()
+          return
+        }
+        hasPlayed.current = true
+        setPhase('playing')
+        prepareNext(video)
+      },
+      waiting,
+      stalled(video) {
+        if (video.readyState < 3) waiting(video)
+      },
+      pause(video) {
+        recordProgress(video, true)
+        if (!video.ended) {
+          if (!video.error && !failed.current) wantsPlay.current = false
+          preparation.clear()
+          setPhase('paused')
+        }
+      },
+      ended(video) {
+        recordProgress(video, true)
+        setPhase('ended')
+        if (swipe.isSwitching()) return
+        if (visibleRef.current && autoNext && !pausedForCompletion.current && onNext) onNext()
+        else preparation.clear()
+      },
+      error(video) {
+        const { error } = video
+        if (error && error.code !== 1) handleFailure('mediaError', undefined, error.code === 2)
+      },
+    },
+  }
+
+  const neighbor = swipe.offset < 0 ? nextEpisode : previousEpisode
+
   return (
     <section ref={player} className="djp-player" aria-label={t('player')} tabIndex={0}
+      onPointerMove={wakeControls} onPointerDown={wakeControls} onFocus={wakeControls}
       onKeyDown={event => {
+        wakeControls()
         if (sheetOpen && event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
           closeSheet()
         } else if (!sheetOpen) shortcuts(event)
       }}>
-      <div ref={overlay} className="djp-stage">
-        <video
-          ref={videoRef}
-          playsInline
-          preload="metadata"
-          aria-label={source.title}
-          onLoadedMetadata={event => {
-            const video = event.currentTarget
-            const position = resumeFrom.current
-            resumeFrom.current = null
-            if (position && position.preview === mediaPreview.current && position.seconds < position.duration
-                && position.seconds < video.duration) {
-              video.currentTime = position.seconds
-            }
-            readyToPlay(video)
-          }}
-          onDurationChange={event => {
-            setDuration(event.currentTarget.duration)
-            updateBuffer(event.currentTarget)
-          }}
-          onProgress={event => updateBuffer(event.currentTarget)}
-          onTimeUpdate={event => {
-            const video = event.currentTarget
-            setTime(video.currentTime)
-            if (!video.paused) recordProgress(video, false)
-          }}
-          onSeeked={event => recordProgress(event.currentTarget, true)}
-          onCanPlay={event => readyToPlay(event.currentTarget)}
-          onPlay={event => {
-            if (visibleRef.current) setPhase('buffering')
-            else event.currentTarget.pause()
-          }}
-          onPlaying={event => {
-            if (visibleRef.current) {
-              hasPlayed.current = true
-              setPhase('playing')
-            } else event.currentTarget.pause()
-          }}
-          onWaiting={event => { if (!event.currentTarget.paused) setPhase('buffering') }}
-          onPause={event => {
-            recordProgress(event.currentTarget, true)
-            if (!event.currentTarget.ended) setPhase('paused')
-          }}
-          onEnded={event => {
-            recordProgress(event.currentTarget, true)
-            setPhase('ended')
-            if (visibleRef.current && autoNext && !pausedForCompletion.current) onNext?.()
-          }}
-          onError={event => {
-            const error = event.currentTarget.error
-            if (error && error.code !== 1) setFailure(previous => previous || 'mediaError')
-          }}
-        />
+      <div ref={overlay} className="djp-stage" data-idle={idle || undefined}>
+        {swipe.offset !== 0 && neighbor && <div className="djp-swipe-neighbor" aria-hidden="true" data-settling={swipe.settling || undefined}
+          style={{ transform: 'translateY(' + (swipe.offset + (swipe.offset < 0 ? swipe.height : -swipe.height)) + 'px)' }}>
+          {t('episodeLabel').replace('{number}', neighbor.number)}
+        </div>}
+        <div ref={videoMount} className="djp-video-mount" data-settling={swipe.settling || undefined}
+          style={swipe.offset || swipe.settling ? { transform: 'translateY(' + swipe.offset + 'px)' } : undefined} />
         <header className="djp-watch-head">
           <IconButton label={t(historyOpen ? 'historyBack' : hasEpisodes ? 'episodeBack' : 'sourceBack')} onClick={async () => {
             if (fullscreen) await toggleFullscreen()
@@ -261,14 +449,21 @@ export function MediaPlayer({
             onBrowse()
           }}><IBack size={23} /></IconButton>
           <span>{hasEpisodes ? t('episodeLabel').replace('{number}', source.episode) : t('debugTitle')}</span>
-          <PlaybackOptions
+          <PlaybackOptions open={options} setOpen={setOptions}
             speed={speed} volume={muted ? 0 : volume} autoNext={autoNext} hasEpisodes={hasEpisodes}
             onRate={setSpeed} onVolume={value => { setVolume(value); setMuted(false) }} onAutoNext={setAutoNext} t={t}
           />
         </header>
         {!failure && phase !== 'loading' && (
-          <button className="djp-stage-toggle" type="button"
-            aria-label={t(playing ? 'pause' : phase === 'ended' ? 'replay' : 'play')} onClick={() => {
+          <button className="djp-stage-toggle" type="button" {...swipe.handlers}
+            onPointerDown={event => {
+              touchWake.current = idle && event.pointerType !== 'mouse'
+              swipe.handlers.onPointerDown(event)
+            }}
+            aria-label={t(playing ? 'pause' : phase === 'ended' ? 'replay' : 'play')} onClick={event => {
+              const reveal = touchWake.current && event.detail > 0
+              touchWake.current = false
+              if (swipe.consumeClick(event) || reveal) return
               player.current.focus({ preventScroll: true })
               toggle()
             }}>
@@ -278,11 +473,11 @@ export function MediaPlayer({
         {failure ? (
           <div className="djp-stage-message djp-feedback" role="alert">
             <span>{t(failure)}</span>
-            <button type="button" className="djp-primary" onClick={onRetry}>{t('retry')}</button>
+            <button type="button" className="djp-primary" onClick={() => retry(false)}>{t('retry')}</button>
           </div>
         ) : (phase === 'loading' || phase === 'buffering') && (
           <span className="djp-stage-message djp-stage-status" role="status">
-            <i aria-hidden="true" />{t(phase)}
+            <i aria-hidden="true" />{t(phase === 'loading' && retryState?.automatic ? 'recovering' : phase)}
           </span>
         )}
         <footer className="djp-watch-foot">

@@ -1,9 +1,10 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import styles from './client.css'
 import { Catalog } from './catalog.jsx'
 import { WatchHistory } from './history.jsx'
 import { localSource } from './media.js'
-import { MediaPlayer } from './player.jsx'
+import { createPlayerMedia, MediaPlayer } from './player.jsx'
+import { NextEpisode } from './next-episode.js'
 import { requestSource } from './source-connection.js'
 import { en, zh } from './strings.js'
 import { turnCompletionKey } from './turn-completion.js'
@@ -49,9 +50,14 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
   const [volume, setVolume] = useState(0.8)
   const [muted, setMuted] = useState(false)
   const [speed, setSpeed] = useState(1)
+  const preparation = useMemo(() => new NextEpisode(requestSource, createPlayerMedia), [requestSource])
 
   const source = selection?.source
   const index = source?.kind === 'upstream' ? episodes.findIndex(episode => episode.number === source.episode) : -1
+  const nextEpisode = index >= 0 ? episodes[index + 1] : undefined
+  const previousEpisode = episodes[index - 1]
+
+  useEffect(() => () => preparation.clear(), [preparation])
 
   useLayoutEffect(() => {
     const previous = lastCompletion.current
@@ -71,6 +77,7 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
   function playEpisode(show, entries, episode, resume) {
     const sameEpisode = source?.seriesId === show.id && source?.episode === episode.number
     if (resume || !sameEpisode) {
+      const intentAt = performance.now()
       setSelection(current => ({
         source: {
           kind: 'upstream', seriesId: show.id, episode: episode.number,
@@ -78,6 +85,7 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
         },
         attempt: sameEpisode ? current.attempt + 1 : 0,
         resume,
+        intentAt,
       }))
     }
     setSeries(show)
@@ -98,7 +106,8 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
           onAccept={() => setSourceAllowed(true)} onBack={() => setHistoryOpen(false)}
           requestSource={requestSource} onPlay={playEpisode} />}
         {__DJPLAYER_DEBUG__ && !historyOpen && <DebugVideo t={t} onPlay={source => {
-          setSelection(current => ({ source, attempt: (current?.attempt ?? 0) + 1 }))
+          const intentAt = performance.now()
+          setSelection(current => ({ source, attempt: (current?.attempt ?? 0) + 1, intentAt }))
           setWatching(true)
         }} />}
       </div>
@@ -110,9 +119,14 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
           fullscreenArea={fullscreenArea}
           source={source}
           resume={selection.resume}
+          intentAt={selection.intentAt}
+          retryState={selection.retryState}
           historyOpen={historyOpen}
           setHistorySaveFailed={setHistorySaveFailed}
           episodes={index >= 0 ? episodes : []}
+          previousEpisode={previousEpisode}
+          nextEpisode={nextEpisode}
+          preparation={preparation}
           watching={watching}
           tabVisible={tab.visible}
           autoNext={autoNext}
@@ -125,10 +139,14 @@ function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
           setSpeed={setSpeed}
           onBrowse={() => setWatching(false)}
           onEpisode={episode => playEpisode(series, episodes, episode)}
-          onPrevious={index > 0 ? () => playEpisode(series, episodes, episodes[index - 1]) : undefined}
-          onNext={index >= 0 && index + 1 < episodes.length
-            ? () => playEpisode(series, episodes, episodes[index + 1]) : undefined}
-          onRetry={() => setSelection(current => ({ ...current, attempt: current.attempt + 1 }))}
+          onPrevious={previousEpisode ? () => playEpisode(series, episodes, previousEpisode) : undefined}
+          onNext={nextEpisode ? () => playEpisode(series, episodes, nextEpisode) : undefined}
+          onRetry={(resume, retryState) => {
+            const intentAt = performance.now()
+            setSelection(current => current !== selection ? current : {
+              ...current, resume, retryState, intentAt, attempt: current.attempt + 1,
+            })
+          }}
           requestSource={requestSource}
           t={t}
         />
