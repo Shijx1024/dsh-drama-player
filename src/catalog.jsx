@@ -1,9 +1,12 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { IBack, IChevronRight, IHistory, IPlayF, IRefresh } from './hghub-icons.jsx'
+import { IBack, IChevronRight, IClose, IHistory, IPlayF, IRefresh } from './hghub-icons.jsx'
+import { SearchIcon } from './library-icons.jsx'
 import { IconButton } from './player-controls.jsx'
 import { episodePages } from './episode-pages.js'
 import { catalogName, historySourceName, hongguoId } from './sources.js'
 import { seriesPlaybackTarget, watchPercentage } from './watch-history.js'
+import portrait from './art/deepseek-girl.webp'
+import { SettingsIcon, SourceMark } from './home-icons.jsx'
 
 export function EpisodeList({ episodes, current, progress, onSelect, t }) {
   const { pages, anchor, page } = useMemo(() => episodePages(episodes, current, progress), [episodes, current, progress])
@@ -70,20 +73,21 @@ export function SourceHome({
   return (
     <div className="djp-catalog-view djp-source-home" hidden={hidden}
       onClickCapture={event => { trigger.current = event.target.closest('button') }}>
-      <header ref={head} className="djp-catalog-head" tabIndex={-1}>
-        <h2>{t('sourceSelect')}</h2>
-        <button type="button" className="djp-history-link" aria-label={t('historyTitle')} title={t('historyTitle')} onClick={onHistory}>
-          <IHistory size={18} />{t('historyNav')}
-        </button>
-        <button type="button" className="djp-text-button" onClick={onSettings}>{t('sourceSettings')}</button>
-      </header>
       <div className="djp-source-home-body">
+        <header className="djp-masthead">
+          <img className="djp-portrait" src={portrait} alt="" draggable={false} width="540" height="485" />
+          <h2 ref={head} tabIndex={-1} aria-label={t('title')}><span>DeepSeek娘</span><span>{t('playerNoun')}</span></h2>
+          <button type="button" className="djp-history-link" onClick={onHistory}>
+            <IHistory size={16} />{t('historyTitle')}
+          </button>
+        </header>
         {continuations.length > 0 && <section className="djp-recent" aria-label={t('continueWatching')}>
           <h3>{t('continueWatching')}</h3>
           {continuations.map(target => {
             const { entry, episodeNumber, resume } = target
             return <button type="button" key={target.key} className="djp-continue"
               disabled={resumeBusy} onClick={() => onContinue(target)}>
+              <i className="djp-continue-play"><IPlayF size={14} /></i>
               <strong>{entry.title}</strong>
               <span>{historySourceName(entry, sourceNames, t)}
                 {entry.episodic && ' · ' + t(resume ? 'resumeEpisode' : 'startEpisode').replace('{number}', episodeNumber)}</span>
@@ -96,25 +100,33 @@ export function SourceHome({
         </section>}
         {resumeBusy && <p className="djp-status" role="status">{t('sourceLoadingEpisodes')}</p>}
         {resumeError && <p className="djp-history-feedback" role="alert">{t(resumeError)}</p>}
-        {sources.length > 0 ? (
-          <ul className="djp-source-list" aria-label={t('sourceSelect')}>
-            {sources.map(source => (
-              <li key={source.id}>
-                <button type="button" className="djp-source-tile" onClick={() => onOpen(source.id)}>
-                  <span className="djp-source-tile-icon"><IPlayF size={23} /></span>
-                  <strong>{catalogName(source, t)}</strong>
-                  <IChevronRight size={19} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="djp-status">{t('noEnabledSources')}</p>}
+        <section className="djp-source-section" aria-label={t('sourceSelect')}>
+          <div className="djp-section-head">
+            <h3>{t('sourceSelect')}</h3>
+            <button type="button" className="djp-text-button" onClick={onSettings}>
+              <SettingsIcon />{t('sourceSettings')}
+            </button>
+          </div>
+          {sources.length > 0 ? (
+            <ul className="djp-source-list">
+              {sources.map(source => (
+                <li key={source.id}>
+                  <button type="button" className="djp-source-tile" title={catalogName(source, t)} onClick={() => onOpen(source.id)}>
+                    <SourceMark id={source.id} />
+                    <strong>{catalogName(source, t)}</strong>
+                    <IChevronRight size={19} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="djp-status">{t('noEnabledSources')}</p>}
+        </section>
       </div>
     </div>
   )
 }
 
-function GalleryCard({ item, loadCover, onRefresh, refreshing, entry, onOpen, t }) {
+function GalleryCard({ item, loadCover, onRefresh, refreshing, entry, onOpen, onDetailCover, t }) {
   const root = useRef(null)
   const card = useRef(null)
   const [loadedUrl, setLoadedUrl] = useState(null)
@@ -122,6 +134,10 @@ function GalleryCard({ item, loadCover, onRefresh, refreshing, entry, onOpen, t 
   const [attempt, setAttempt] = useState(0)
   const [lookupExpired, setLookupExpired] = useState(false)
   const url = typeof item.cover === 'string' ? item.cover : loadedUrl
+
+  useEffect(() => {
+    if (onDetailCover && url && phase !== 'failed') onDetailCover(url)
+  }, [onDetailCover, url, phase])
 
   useEffect(() => {
     if (item.cover !== true) return
@@ -161,7 +177,8 @@ function GalleryCard({ item, loadCover, onRefresh, refreshing, entry, onOpen, t 
 
   return (
     <li>
-      <button type="button" ref={card} className="djp-gallery-card" value={item.id} title={item.title} onClick={() => onOpen(item)}>
+      <button type="button" ref={card} className="djp-gallery-card" value={item.id} title={item.title}
+        onClick={() => onOpen(item, phase === 'ready' ? url : null, card.current)}>
         <span ref={root} className="djp-poster" data-cover={phase}>
           {phase !== 'ready' && <span className="djp-poster-fallback">
             <IPlayF size={23} />
@@ -170,13 +187,15 @@ function GalleryCard({ item, loadCover, onRefresh, refreshing, entry, onOpen, t 
           </span>}
           {url && phase !== 'failed' && <img key={attempt} src={url} alt="" draggable={false} loading="lazy" decoding="async"
             referrerPolicy="no-referrer" onLoad={() => setPhase('ready')} onError={() => setPhase('failed')} />}
+          {Number.isInteger(item.episodeCount) && item.episodeCount > 0 &&
+            <span className="djp-poster-count">{t('episodeCount').replace('{count}', item.episodeCount)}</span>}
+          {entry && <progress className="djp-library-progress" aria-hidden="true" max={entry.duration} value={entry.seconds} />}
         </span>
         <strong>{item.title}</strong>
-        {entry ? <small className="djp-card-progress">
+        {entry && <small className="djp-card-progress">
           {entry.episodic && t('catalogLastEpisode').replace('{number}', entry.episodeNumber) + ' · '}
           {t('historyPercent').replace('{percent}', watchPercentage(entry))}
-        </small> : Number.isInteger(item.episodeCount) && item.episodeCount > 0 &&
-          <small>{t('episodeCount').replace('{count}', item.episodeCount)}</small>}
+        </small>}
       </button>
       {phase === 'failed' && <button type="button" className="djp-cover-retry" disabled={refreshing}
         aria-label={t('coverRetryFor').replace('{title}', item.title)} onClick={retryCover}>{t('coverRetry')}</button>}
@@ -259,11 +278,13 @@ export function Catalog({
   const pending = useRef(null)
   const head = useRef(null)
   const content = useRef(null)
+  const searchField = useRef(null)
   const focusAfterLoad = useRef(null)
   const returnCard = useRef(null)
   const [entered, setEntered] = useState(false)
   const [items, setItems] = useState([])
   const [series, setSeries] = useState(null)
+  const [detailCover, setDetailCover] = useState(null)
   const [episodes, setEpisodes] = useState([])
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
@@ -292,9 +313,10 @@ export function Catalog({
   useLayoutEffect(() => {
     if (!active) return
     if (!series && returnCard.current) {
-      const { id, scrollTop } = returnCard.current
+      const { id, clicked, scrollTop } = returnCard.current
       returnCard.current = null
-      const card = Array.from(content.current.querySelectorAll('.djp-gallery-card')).find(button => button.value === id)
+      const card = clicked?.isConnected ? clicked
+        : Array.from(content.current.querySelectorAll('.djp-gallery-card')).find(button => button.value === id)
       if (card) {
         content.current.scrollTop = scrollTop
         card.focus({ preventScroll: true })
@@ -366,6 +388,12 @@ export function Catalog({
     void loadPage(1, '', false, nextScope)
   }
 
+  function resetSearch() {
+    setInput('')
+    searchField.current.focus()
+    if (query) void loadPage(1, '')
+  }
+
   function turnPage(next) {
     focusAfterLoad.current = {}
     loadPage(next, query)
@@ -376,8 +404,9 @@ export function Catalog({
     return loadPage(page, query, true)
   }
 
-  function openItem(item) {
-    if (!series) returnCard.current = { id: String(item.id), scrollTop: content.current.scrollTop }
+  function openItem(item, cover = null, clicked) {
+    if (!series) returnCard.current = { id: String(item.id), clicked, scrollTop: content.current.scrollTop }
+    if (series?.id !== item.id) setDetailCover(cover)
     setSeries(item)
     setEpisodes([])
     void load(signal => source.episodes(item.id, signal), result => {
@@ -395,6 +424,7 @@ export function Catalog({
   function back() {
     pending.current?.abort()
     setSeries(null)
+    setDetailCover(null)
     setFailure(null)
     setLoading(false)
   }
@@ -404,34 +434,51 @@ export function Catalog({
   const target = series && seriesPlaybackTarget(episodes, progress)
   const byId = new Map(items.map(item => [item.id, item]))
   const cards = rows => rows.map(item => <GalleryCard key={JSON.stringify([item.id, item.cover])} item={item} loadCover={source.loadCover}
+    onDetailCover={series?.id === item.id ? setDetailCover : undefined}
     onRefresh={() => refreshCover(item.id)} refreshing={loading} entry={latestByItem.get(item.id)} onOpen={openItem} t={t} />)
 
   return (
-    <div className="djp-catalog-view" hidden={hidden}>
-      <header ref={head} className="djp-catalog-head" tabIndex={-1}>
+    <div className="djp-catalog-view djp-library-view" hidden={hidden}>
+      <header className="djp-catalog-head">
+        <h2 ref={head} tabIndex={-1}>{series?.episodic ? t('selectEpisode') : catalogName(source, t)}</h2>
         <IconButton label={t(series ? 'sourceBack' : 'sourcesBack')} onClick={series ? back : onBack}><IBack size={21} /></IconButton>
-        <h2>{series?.title ?? catalogName(source, t)}</h2>
         {entered && !series && <IconButton label={t('sourceRefresh')} disabled={loading} onClick={() => loadPage(page, query, true)}>
           <IRefresh />
         </IconButton>}
         <button type="button" className="djp-history-link" aria-label={t('historyTitle')} title={t('historyTitle')} onClick={onHistory}>
-          <IHistory size={18} />{t('historyNav')}
+          <IHistory size={18} /><span>{t('historyNav')}</span>
         </button>
       </header>
       {!series && allowed && <div className="djp-source-tools">
-        <form onSubmit={event => {
+        <form className="djp-library-search" role="search" onSubmit={event => {
           event.preventDefault()
           loadPage(1, input.trim())
         }}>
-          <input type="search" aria-label={t('sourceSearch')} placeholder={t('sourceSearch')} value={input}
-            maxLength={100} onChange={event => setInput(event.currentTarget.value)} />
-          <button type="submit" className="djp-text-button">{t('search')}</button>
+          <input ref={searchField} type="search" aria-label={t('sourceSearch')} placeholder={t('sourceSearch')} value={input}
+            maxLength={100} onChange={event => setInput(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing && (input || query)) {
+                event.preventDefault()
+                event.stopPropagation()
+                resetSearch()
+              }
+            }} />
+          {(input || query) && <IconButton label={t('historyResetSearch')} onClick={resetSearch}><IClose size={15} /></IconButton>}
+          <button type="submit" className="djp-search-submit" aria-label={t('search')} title={t('search')}><SearchIcon /></button>
         </form>
         {hongguo && <HongguoCatalogOptions scope={scope} searching={Boolean(query)} active={active}
           source={source} onChange={changeScope} t={t} />}
       </div>}
       {!allowed ? <SourceAccess sourceName={catalogName(source, t)} onAccept={onAccept} t={t} /> : (
         <div ref={content} className="djp-catalog-content" aria-busy={loading}>
+          {series?.episodic && <div className="djp-series-summary">
+            {detailCover && <img src={detailCover} alt="" draggable={false} referrerPolicy="no-referrer"
+              onError={() => setDetailCover(null)} />}
+            <div>
+              <h3>{series.title}</h3>
+              <p>{catalogName(source, t)}</p>
+            </div>
+          </div>}
           {(!entered || (loading && (series || items.length === 0))) &&
             <p className="djp-status" role="status">{t(series ? 'sourceLoadingEpisodes' : 'sourceLoading')}</p>}
           {failure && <div className="djp-feedback" role="alert">
@@ -449,10 +496,14 @@ export function Catalog({
             <IPlayF size={16} />{t(target.label).replace('{number}', target.episode.number)}
             {target.label === 'resumeEpisode' && <small>{watchPercentage(target.resume)}%</small>}
           </button>}
-          {series && !loading && !failure && <EpisodeList episodes={episodes} progress={progress}
+          {series && episodes.length > 0 && !loading && !failure && <>
+            <div className="djp-episode-list-heading"><h3>{t('sourceEpisodes')}</h3>
+              <small>{t('episodeCount').replace('{count}', episodes.length)}</small>
+            </div>
+            <EpisodeList episodes={episodes} progress={progress}
                 current={current?.sourceId === source.id && current.itemId === series.id ? current.episodeId : undefined}
                 onSelect={(episode, resume) => onPlay(source, series, episodes, episode,
-                  resume?.seconds < resume?.duration ? resume : undefined)} t={t} />}
+                  resume?.seconds < resume?.duration ? resume : undefined)} t={t} /></>}
           {discover ? <div className="djp-discovery" hidden={Boolean(series)}>
             {sections.map(section => <section key={section.key + (section.title ?? '')}>
               <div className="djp-discovery-head"><h3>{section.title ?? t(section.key === 'hot' ? 'hongguoHotRank' : 'hongguoLatest')}</h3>
@@ -464,7 +515,10 @@ export function Catalog({
             </section>)}
           </div> : items.length > 0 && <ul className="djp-gallery" aria-label={t('sourceTitle')} hidden={Boolean(series)}>{cards(items)}</ul>}
           {entered && !loading && !failure && (series ? episodes.length === 0 : !items.length && !sections.length) &&
-            <p className="djp-status" role="status">{t(!series && query ? 'sourceNoResults' : 'sourceEmpty')}</p>}
+            <div className="djp-library-empty">
+              {query && !series && <SearchIcon size={24} />}
+              <p className="djp-status" role="status">{t(!series && query ? 'sourceNoResults' : 'sourceEmpty')}</p>
+            </div>}
           {!series && recommending && items.length > 0 && !failure && <button type="button" className="djp-text-button djp-recommend-next"
             disabled={loading} onClick={() => void loadPage(hasMore ? page + 1 : 1, '', !hasMore)}>{t('hongguoAnotherBatch')}</button>}
           {!series && !recommending && entered && !failure && (hasMore || page > 1) && <nav className="djp-catalog-pages" aria-label={t('sourcePages')}>

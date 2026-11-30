@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { attachMedia, localSource, seekAt } from '../src/media.js'
+import { attachMedia, isTimeBuffered, localSeekCopy, localSource, seekAt } from '../src/media.js'
 import { NextEpisode, nextEpisodeBufferState } from '../src/next-episode.js'
 import { PlaybackProgress } from '../src/playback-progress.js'
 import { turnCompletionProjection } from '../src/turn-completion.js'
@@ -239,11 +239,86 @@ test('seek positions clamp to the track and skip live or unloaded timelines', ()
   assert.equal(seekAt(60, rect, NaN), null)
 })
 
+test('seek feedback checks the target against each buffered interval, including the end of a loaded video', () => {
+  const ranges = { length: 2, start: index => [0, 40][index], end: index => [20, 60][index] }
+  for (const seconds of [0, 12, 40, 55, 60]) assert.equal(isTimeBuffered(ranges, seconds, 60), true)
+  for (const seconds of [20, 35, 61]) assert.equal(isTimeBuffered(ranges, seconds, 60), false)
+  assert.equal(isTimeBuffered({ length: 0 }, 12, 60), false)
+})
+
+test('a click or drag outside seekable media keeps the playing position and history', () => {
+  const progress = new PlaybackProgress()
+  let clock = 6
+  const video = {
+    readyState: 4, duration: 60,
+    seekable: { length: 1, start: () => 0, end: () => 0 },
+    get currentTime() { return clock },
+    set currentTime(value) { clock = Math.min(value, this.seekable.end(0)) },
+  }
+  progress.capture(video, false)
+  for (const releaseX of [35, 75]) {
+    progress.seek(video, seekAt(releaseX, { left: 0, width: 100 }, 60), false)
+    progress.capture(video, false)
+    assert.equal(video.currentTime, 6)
+    assert.equal(progress.position.seconds, 6)
+  }
+  video.seekable.end = () => 60
+  progress.seek(video, 45, false)
+  assert.equal(video.currentTime, 45)
+  assert.equal(progress.position.seconds, 45)
+})
+
+test('only a same-origin DSH video can be reopened as a seekable local file', async t => {
+  const page = 'dsh-app://app/'
+  const media = { kind: 'video', url: '/fixture.mp4', preview: true, quality: '720p' }
+  const controller = new AbortController()
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('fixture', {
+    headers: { 'content-type': 'video/mp4' },
+  }))
+  assert.equal(localSeekCopy(media, 'http://localhost/'), undefined)
+  for (const url of ['https://example.test/video', 'dsh-app://elsewhere/file.mp4', 'blob:test']) {
+    assert.equal(localSeekCopy({ ...media, url }, page), undefined)
+  }
+  assert.equal(localSeekCopy({ ...media, kind: 'hls' }, page), undefined)
+  const copy = localSeekCopy(media, page)
+  assert.equal(request.mock.callCount(), 0)
+  const result = await copy(controller.signal)
+  const [address, options] = request.mock.calls[0].arguments
+  assert.equal(address.href, 'dsh-app://app/fixture.mp4')
+  assert.equal(options.mode, 'same-origin')
+  assert.equal(options.signal, controller.signal)
+  assert.equal(result.kind, 'file')
+  assert.equal(result.preview, true)
+  assert.equal(result.quality, '720p')
+  assert.equal(result.file.type, 'video/mp4')
+  assert.equal(await result.file.text(), 'fixture')
+  request.mock.mockImplementation(async () => new Response('partial', { status: 206 }))
+  await assert.rejects(copy(controller.signal), /seekCopyFailed/)
+})
+
+test('resume waits for the target range and a manual seek on the local file may reach the end', () => {
+  const saved = { seconds: 45, duration: 60, preview: false }
+  const progress = new PlaybackProgress(saved)
+  const ends = [10, 35]
+  const video = { currentTime: 6, duration: 60, readyState: 3,
+    seekable: { length: 2, start: index => [0, 30][index], end: index => ends[index] } }
+  assert.equal(progress.seek(video, 20, false), false)
+  assert.equal(progress.restore(video, false), false)
+  progress.capture(video, false)
+  assert.deepEqual(progress.position, saved)
+  ends[1] = 60
+  assert.equal(progress.restore(video, false), true)
+  assert.equal(video.currentTime, 45)
+  const toEnd = new PlaybackProgress({ ...saved, seconds: 60 }, true)
+  assert.equal(toEnd.restore(video, false), true)
+  assert.equal(video.currentTime, 60)
+})
+
 test('a saved episode resumes once when metadata precedes a usable duration', () => {
   const saved = { seconds: 41, duration: 90, preview: false }
   for (const duration of [NaN, Infinity, 0]) {
     const progress = new PlaybackProgress(saved)
-    const video = { readyState: 1, currentTime: 0, duration }
+    const video = { readyState: 1, currentTime: 0, duration, seekable: { length: 1, start: () => 0, end: () => 90 } }
     assert.equal(progress.restore(video, false), false)
     progress.capture(video, false)
     assert.deepEqual(progress.position, saved)
@@ -275,7 +350,7 @@ test('an interrupted media clock does not erase the last displayed frame or a ba
 
 test('an explicit paused seek survives closing before the seek finishes', () => {
   const progress = new PlaybackProgress({ seconds: 41, duration: 90, preview: false })
-  const video = { readyState: 1, paused: true, duration: 90, currentTime: 41 }
+  const video = { readyState: 1, paused: true, duration: 90, currentTime: 41, seekable: { length: 1, start: () => 0, end: () => 90 } }
   progress.seek(video, 8, false)
   video.seeking = true
   video.currentTime = 0

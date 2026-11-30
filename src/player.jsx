@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import Hls from 'hls.js/light'
 import { EpisodeList } from './catalog.jsx'
-import { IBack, IChevronUp, IClose, ICompress, IExpand, INext, IPlayF, IPrevious, IVol, IVolMute } from './hghub-icons.jsx'
-import { createMediaSession, requiresFreshMedia } from './media.js'
+import { IBack, IChevronUp, IClose, ICompress, IExpand, INext, IPlayF, IPrevious, IRefresh, IVol, IVolMute } from './hghub-icons.jsx'
+import { createMediaSession, formatTime, isTimeBuffered, requiresFreshMedia } from './media.js'
 import { nextEpisodeBufferState } from './next-episode.js'
 import { IconButton, PlaybackOptions } from './player-controls.jsx'
 import { PlaybackProgress } from './playback-progress.js'
@@ -11,6 +11,9 @@ import { SeekBar } from './seek.jsx'
 import { useIdleControls } from './use-idle-controls.js'
 import { useVerticalSwipe } from './use-vertical-swipe.js'
 import { trackWatchProgress } from './watch-history.js'
+
+const waitDelay = 200
+const tideHeights = [5, 8, 13, 18, 15, 11, 16, 21, 17, 12, 7, 4]
 
 export function createPlayerMedia(source, speculative) {
   return createMediaSession(source, Hls, speculative)
@@ -29,7 +32,10 @@ export function MediaPlayer({
   preferences.current = { volume, muted, speed }
   const saveProgress = useRef(null)
   const hasPlayed = useRef(false)
-  const [progress] = useState(() => new PlaybackProgress(resume))
+  const [progress] = useState(() => new PlaybackProgress(resume, retryState?.explicitSeek))
+  const copyLocalMedia = useRef(null)
+  const pendingSeek = useRef(null)
+  const triedResumeCopy = useRef(false)
   const mediaPreview = useRef(false)
   const autoStartPending = useRef(retryState?.autoStart ?? true)
   const wantsPlay = useRef(autoStartPending.current)
@@ -58,10 +64,15 @@ export function MediaPlayer({
   const [taskInterrupted, setTaskInterrupted] = useState(false)
   const [phase, setPhase] = useState('loading')
   const [failure, setFailure] = useState('')
-  const [waitVisible, setWaitVisible] = useState(false)
-  const waitingForMedia = visible && !failure && (phase === 'loading' || phase === 'buffering')
+  const [seekWait, setSeekWait] = useState(null)
+  const localMedia = Boolean(retryState?.seekMedia) || source.kind === 'file'
+  const mediaWaiting = !localMedia && (phase === 'loading' || phase === 'buffering')
+  const needsData = visible && !failure && (seekWait ? !seekWait.buffered : mediaWaiting)
+  const waitKind = needsData ? (seekWait ? 'seek' : 'media') : null
+  const [visibleWaitKind, setVisibleWaitKind] = useState(null)
+  const showWait = waitKind !== null && waitKind === visibleWaitKind
   const [idle, wakeControls] = useIdleControls(visible && phase === 'playing'
-    && !sheetOpen && !options && !controlError && !failure)
+    && !sheetOpen && !options && !seekWait && !controlError && !failure)
   const swipe = useVerticalSwipe(visible && !sheetOpen && !options && !failure && phase !== 'loading', onPrevious, onNext)
 
   useImperativeHandle(playback, () => ({
@@ -77,13 +88,14 @@ export function MediaPlayer({
   }), [preparation])
 
   useEffect(() => {
-    if (!waitingForMedia) {
-      setWaitVisible(false)
-      return
-    }
-    const timer = setTimeout(() => setWaitVisible(true), 200)
+    setVisibleWaitKind(null)
+    if (!waitKind) return
+    const timer = setTimeout(() => {
+      if (waitKind === 'seek' && videoRef.current) updateBuffer(videoRef.current)
+      setVisibleWaitKind(waitKind)
+    }, waitDelay)
     return () => clearTimeout(timer)
-  }, [waitingForMedia])
+  }, [waitKind])
 
   useLayoutEffect(() => {
     const controller = new AbortController()
@@ -123,6 +135,7 @@ export function MediaPlayer({
 
     function mountMedia() {
       const { video, preview } = session
+      copyLocalMedia.current = session.localSeekCopy
       videoRef.current = video
       mediaPreview.current = preview
       setPreview(preview)
@@ -148,14 +161,18 @@ export function MediaPlayer({
       if (video.error) handlers.current.events.error(video)
     }
 
-    if (source.kind === 'catalog') session = preparation.takeReady(source)
+    if (retryState?.seekMedia) session = createPlayerMedia(retryState.seekMedia)
+    else if (source.kind === 'catalog') session = preparation.takeReady(source)
     if (session) {
-      timing('prepared-hit')
+      timing(retryState?.seekMedia ? 'seek-ready' : 'prepared-hit')
       mountMedia()
     } else {
       void open()
     }
     return () => {
+      pendingSeek.current?.controller.abort()
+      pendingSeek.current = null
+      copyLocalMedia.current = null
       if (session) recordProgress(session.video, true)
       controller.abort()
       videoRef.current = null
@@ -163,6 +180,11 @@ export function MediaPlayer({
       session?.dispose()
     }
   }, [source, intentAt, resolveMedia, preparation, retryState])
+  useEffect(() => {
+    if (controlError !== 'seekUnavailable' && controlError !== 'seekCopyFailed') return
+    const timer = setTimeout(() => setControlError(''), 3500)
+    return () => clearTimeout(timer)
+  }, [controlError])
   useEffect(() => { if (videoRef.current) videoRef.current.volume = volume }, [volume])
   useEffect(() => { if (videoRef.current) videoRef.current.muted = muted }, [muted])
   useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = speed }, [speed])
@@ -189,6 +211,12 @@ export function MediaPlayer({
   }, [fullscreenArea])
   useEffect(() => {
     if (!visible) {
+      setSeekWait(null)
+      if (pendingSeek.current) {
+        pendingSeek.current.controller.abort()
+        pendingSeek.current = null
+        setControlError('')
+      }
       autoStartPending.current = false
       wantsPlay.current = false
       preparation.clear()
@@ -241,6 +269,12 @@ export function MediaPlayer({
 
   function readyToPlay(video) {
     if (failed.current) return
+    if (video.seeking) updateBuffer(video)
+    restorePosition(video)
+    if (progress.pending && Number.isFinite(video.duration) && video.duration > 0 &&
+        copyLocalMedia.current && visibleRef.current && !triedResumeCopy.current) {
+      void seekLocal(video, progress.pending.seconds)
+    }
     setPhase(current => current === 'loading' ? 'ready' : current)
     if (autoStartPending.current && visibleRef.current) {
       autoStartPending.current = false
@@ -256,6 +290,10 @@ export function MediaPlayer({
 
   const playing = phase === 'playing' || phase === 'starting' || phase === 'buffering'
   const hasEpisodes = source.episodic && episodes.length > 0
+  const nowLabel = hasEpisodes ? t('episodeLabel').replace('{number}', source.episodeNumber)
+    : t(source.kind === 'file' ? 'debugTitle' : 'player')
+  const subtitle = source.episodeTitle
+  const showSubtitle = subtitle && subtitle.replace(/\s/g, '') !== nowLabel.replace(/\s/g, '')
   const isMuted = muted || volume === 0
 
   function toggle() {
@@ -275,12 +313,51 @@ export function MediaPlayer({
     }
   }
 
+  async function seekLocal(video, seconds) {
+    triedResumeCopy.current = true
+    setSeekWait({ seconds, buffered: false })
+    if (pendingSeek.current) {
+      pendingSeek.current.seconds = seconds
+      return
+    }
+    preparation.clear()
+    const request = { seconds, controller: new AbortController() }
+    pendingSeek.current = request
+    setControlError('')
+    try {
+      const seekMedia = await copyLocalMedia.current(request.controller.signal)
+      if (request.controller.signal.aborted || !visibleRef.current) return
+      onRetry({ seconds: request.seconds, duration: video.duration, preview: mediaPreview.current }, {
+        seekMedia, explicitSeek: true, autoStart: wantsPlay.current, completionPaused: pausedForCompletion.current,
+      })
+    } catch {
+      if (!request.controller.signal.aborted) {
+        setSeekWait(null)
+        setControlError('seekCopyFailed')
+      }
+    } finally {
+      if (pendingSeek.current === request) pendingSeek.current = null
+    }
+  }
+
   function seek(position) {
     const video = videoRef.current
     if (video && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0) {
-      preparation.clear()
-      progress.seek(video, position, mediaPreview.current)
-      setTime(progress.position.seconds)
+      if (progress.seek(video, position, mediaPreview.current)) {
+        pendingSeek.current?.controller.abort()
+        pendingSeek.current = null
+        preparation.clear()
+        setControlError('')
+        const target = progress.position.seconds
+        const buffered = localMedia || isTimeBuffered(video.buffered, target, video.duration)
+        setSeekWait(video.seeking ? { seconds: target, buffered } : null)
+        setTime(target)
+        saveProgress.current?.(progress.position, true)
+      } else if (copyLocalMedia.current) {
+        void seekLocal(video, position)
+      } else {
+        setControlError('seekUnavailable')
+      }
     }
   }
 
@@ -326,10 +403,14 @@ export function MediaPlayer({
   function updateBuffer(video) {
     const { buffered: ranges, duration: size } = video
     setBuffered(ranges.length && Number.isFinite(size) && size > 0 ? Math.min(1, ranges.end(ranges.length - 1) / size) : 0)
+    if (!pendingSeek.current) {
+      setSeekWait(current => current && !current.buffered && isTimeBuffered(ranges, current.seconds, size)
+        ? { ...current, buffered: true } : current)
+    }
   }
 
   function prepareNext(video) {
-    if (!nextEpisode || !autoNext || sheetOpen || options || !visibleRef.current || !hasPlayed.current
+    if (!nextEpisode || !autoNext || sheetOpen || options || pendingSeek.current || !visibleRef.current || !hasPlayed.current
         || video.paused || video.ended || video.seeking || video.readyState < 3 || failed.current) return
     const buffer = nextEpisodeBufferState(video)
     if (buffer === 'ready') {
@@ -377,14 +458,22 @@ export function MediaPlayer({
   }
 
   function waiting(video) {
+    if (video.seeking && (localMedia || isTimeBuffered(video.buffered, video.currentTime, video.duration))) return
     if (!video.paused) {
       if (nextEpisodeBufferState(video) !== 'finishing') preparation.stopWarmup()
       setPhase('buffering')
     }
   }
 
+  function restorePosition(video) {
+    if (progress.restore(video, mediaPreview.current)) {
+      setTime(progress.position.seconds)
+      if (retryState?.seekMedia) saveProgress.current?.(progress.position, true)
+    }
+  }
+
   function updateTimeline(video) {
-    if (progress.restore(video, mediaPreview.current)) setTime(progress.position.seconds)
+    restorePosition(video)
     setDuration(video.duration)
     updateBuffer(video)
   }
@@ -395,6 +484,7 @@ export function MediaPlayer({
       loadedmetadata: updateTimeline,
       durationchange: updateTimeline,
       progress(video) {
+        restorePosition(video)
         updateBuffer(video)
         prepareNext(video)
       },
@@ -407,6 +497,7 @@ export function MediaPlayer({
       },
       seeking: waiting,
       seeked(video) {
+        if (!video.seeking && !pendingSeek.current) setSeekWait(null)
         recordProgress(video, true)
         if (!video.paused && video.readyState >= 3) setPhase('playing')
       },
@@ -440,7 +531,7 @@ export function MediaPlayer({
         recordProgress(video, true)
         setPhase('ended')
         if (swipe.isSwitching()) return
-        if (visibleRef.current && autoNext && !pausedForCompletion.current && onNext) onNext()
+        if (visibleRef.current && autoNext && !pausedForCompletion.current && !pendingSeek.current && onNext) onNext()
         else preparation.clear()
       },
       error(video) {
@@ -477,7 +568,7 @@ export function MediaPlayer({
             recordProgress(videoRef.current, true)
             onBrowse()
           }}><IBack size={23} /></IconButton>
-          <span>{hasEpisodes ? t('episodeLabel').replace('{number}', source.episodeNumber) : t(source.kind === 'file' ? 'debugTitle' : 'player')}</span>
+          <span className="djp-now-label">{nowLabel}</span>
           <PlaybackOptions open={options} setOpen={setOptions}
             speed={speed} volume={muted ? 0 : volume} autoNext={autoNext} hasEpisodes={hasEpisodes}
             rendition={rendition} qualityPreference={qualityPreference} onQuality={onQuality ? switchQuality : undefined}
@@ -497,7 +588,7 @@ export function MediaPlayer({
               player.current.focus({ preventScroll: true })
               toggle()
             }}>
-            {!playing && <span className="djp-stage-play"><IPlayF size={34} /></span>}
+            {!playing && !showWait && <span className="djp-stage-play">{phase === 'ended' ? <IRefresh size={27} /> : <IPlayF size={32} />}</span>}
           </button>
         )}
         {failure ? (
@@ -505,10 +596,15 @@ export function MediaPlayer({
             <span>{t(failure)}</span>
             <button type="button" className="djp-primary" onClick={() => retry(false)}>{t('retry')}</button>
           </div>
-        ) : waitingForMedia && waitVisible && (
-          <span className="djp-stage-message djp-stage-status" role="status">
-            <i aria-hidden="true" />{t(phase === 'loading' && retryState?.automatic ? 'recovering' : phase)}
-          </span>
+        ) : showWait && (
+          <div className="djp-stage-status" role="status" aria-atomic="true">
+            <span className="djp-tide" aria-hidden="true">
+              {tideHeights.map((height, index) => <i key={index}
+                style={{ height, animationDelay: (index * 75 - 1120) + 'ms' }} />)}
+            </span>
+            <span>{seekWait ? t('seekingTo').replace('{time}', formatTime(seekWait.seconds))
+              : t(phase === 'loading' && retryState?.automatic ? 'recovering' : phase)}</span>
+          </div>
         )}
         <footer className="djp-watch-foot">
           <div className="djp-watch-info">
@@ -517,17 +613,11 @@ export function MediaPlayer({
               {taskInterrupted && !failure && !playing && <p className="djp-control-error" role="status">{t('taskPaused')}</p>}
               {preview && <span className="djp-preview">{t('sourcePreview')}</span>}
               <h2 title={source.title}>{source.title}</h2>
-              {source.episodeTitle && <p title={source.episodeTitle}>{source.episodeTitle}</p>}
+              {showSubtitle && <p title={subtitle}>{subtitle}</p>}
             </div>
-            <div className="djp-rail">
-              <IconButton label={t(isMuted ? 'unmute' : 'mute')} shortcut="M" onClick={mute}>
-                {isMuted ? <IVolMute size={22} /> : <IVol size={22} />}
-              </IconButton>
-              {hasEpisodes && <>
-                <IconButton label={t('previous')} disabled={!onPrevious} onClick={onPrevious}><IPrevious size={21} /></IconButton>
-                <IconButton label={t('next')} disabled={!onNext} onClick={onNext}><INext size={21} /></IconButton>
-              </>}
-            </div>
+            <IconButton label={t(isMuted ? 'unmute' : 'mute')} shortcut="M" onClick={mute}>
+              {isMuted ? <IVolMute size={19} /> : <IVol size={19} />}
+            </IconButton>
           </div>
           <SeekBar label={t('seek')} duration={duration} time={time} buffered={buffered} onSeek={seek} />
           <div className="djp-watch-actions">
@@ -538,8 +628,12 @@ export function MediaPlayer({
               <small>{t('episodeCount').replace('{count}', episodes.length)}</small>
               <IChevronUp size={18} />
             </button>}
+            {hasEpisodes && <>
+              <IconButton label={t('previous')} disabled={!onPrevious} onClick={onPrevious}><IPrevious size={18} /></IconButton>
+              <IconButton label={t('next')} disabled={!onNext} onClick={onNext}><INext size={18} /></IconButton>
+            </>}
             <IconButton label={t(fullscreen ? 'exitFullscreen' : 'fullscreen')} shortcut={fullscreen ? 'Esc' : 'F'} onClick={toggleFullscreen}>
-              {fullscreen ? <ICompress size={21} /> : <IExpand size={21} />}
+              {fullscreen ? <ICompress size={18} /> : <IExpand size={18} />}
             </IconButton>
           </div>
         </footer>

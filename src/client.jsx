@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import styles from './client.css'
+import baseStyles from './client.css'
+import libraryStyles from './library-theme.css'
+import playerStyles from './player-theme.css'
 import shortcutStyles from './shortcut.css'
 import { Catalog, SourceAccess, SourceHome } from './catalog.jsx'
 import { WatchHistory } from './history.jsx'
 import { localSource, supportedVideoCodecs } from './media.js'
 import { createPlayerMedia, MediaPlayer } from './player.jsx'
 import { NextEpisode } from './next-episode.js'
+import { IPlayF } from './hghub-icons.jsx'
 import { requestSource } from './source-connection.js'
 import { SourceSettings } from './source-settings.jsx'
 import { createSettings } from './settings.js'
@@ -16,6 +19,7 @@ import { historyTargetEpisode, readWatchHistory, recentUnfinishedShows } from '.
 
 const namespace = 'djplayer'
 const tabId = 'dsh-plugin-djplayer'
+const styles = [baseStyles, libraryStyles, playerStyles].join('\n')
 export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'connection']
 
 function DebugVideo({ onPlay, t }) {
@@ -186,6 +190,7 @@ function PlayerTab({ useTabInfo, useProjection, builtIns, store, t }) {
         source: target, provider: adapter, show, episodes: entries,
         attempt: sameEpisode ? current.attempt + 1 : 0,
         resume,
+        retryState: sameEpisode && current.retryState?.seekMedia ? { seekMedia: current.retryState.seekMedia } : undefined,
         quality: adapter.id === hongguoId ? current?.quality ?? settings.hongguoQuality : undefined,
         intentAt,
       }))
@@ -333,7 +338,7 @@ export function apply(ctx) {
           )
           // When the same page is already in that tab's pane, the host reveals it.
           sidebar.openTab(namespace, { replaceTab: existing?.tabId })
-        }}>{t('openDuringTurn')}</button>
+        }}><IPlayF size={12} />{t('openDuringTurn')}</button>
       </>
     )
   }

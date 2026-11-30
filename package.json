@@ -2,7 +2,7 @@
   "name": "dsh-plugin-djplayer",
   "version": "0.1.0",
   "private": true,
-  "description": "A video player for the DeepSeek Harness right sidebar",
+  "description": "DeepSeek娘 Player for the DeepSeek Harness right sidebar",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "engines": { "node": ">=22", "dsh": "0.2.2-rc.5" },
@@ -12,7 +12,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "src/upstream.js", "src/turn-completion.js", "src/hongguo", "runtime/hongguo-sign/sign", "runtime/hongguo-sign/capture/domestic", "runtime/windows-x64/jre", "dist", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "files": ["index.js", "src/upstream.js", "src/turn-completion.js", "src/hongguo", "runtime/hongguo-sign/sign", "runtime/hongguo-sign/capture/domestic", "runtime/windows-x64/jre", "dist", "cordis.patch.yml", "locale/*.json", "icon.svg", "ARTWORK.md"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

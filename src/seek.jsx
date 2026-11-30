@@ -5,9 +5,11 @@ export function SeekBar({ duration, time, buffered, onSeek, label }) {
   const input = useRef(null)
   const pointer = useRef(null)
   const [preview, setPreview] = useState(null)
+  const [hoverTime, setHoverTime] = useState(null)
   const enabled = Number.isFinite(duration) && duration > 0
   const displayed = preview ?? time
   const progress = enabled ? Math.min(displayed / duration, 1) : 0
+  const hint = preview ?? hoverTime
 
   useEffect(() => () => pointer.current?.abort(), [])
 
@@ -15,6 +17,7 @@ export function SeekBar({ duration, time, buffered, onSeek, label }) {
     pointer.current?.abort()
     pointer.current = null
     setPreview(null)
+    setHoverTime(null)
   }
 
   function startDrag(event) {
@@ -54,7 +57,15 @@ export function SeekBar({ duration, time, buffered, onSeek, label }) {
       <div className="djp-time" aria-hidden="true">
         <span>{formatTime(displayed)}</span><span>{formatTime(duration)}</span>
       </div>
-      <div className="djp-seek-target" onPointerDown={startDrag}>
+      <div className="djp-seek-target" onPointerDown={startDrag} data-dragging={preview !== null || undefined}
+        onPointerMove={event => {
+          if (enabled && !pointer.current && event.pointerType === 'mouse') {
+            setHoverTime(seekAt(event.clientX, event.currentTarget.getBoundingClientRect(), duration))
+          }
+        }}
+        onPointerLeave={() => setHoverTime(null)}>
+        {enabled && hint !== null && <span className="djp-seek-hint" aria-hidden="true"
+          style={{ '--djp-hint-position': (hint / duration) * 100 + '%' }}>{formatTime(hint)}</span>}
         <div className="djp-seek-track" aria-hidden="true">
           <span className="djp-seek-buffered" style={{ width: buffered * 100 + '%' }} />
           <span className="djp-seek-played" style={{ width: progress * 100 + '%' }} />
@@ -64,12 +75,19 @@ export function SeekBar({ duration, time, buffered, onSeek, label }) {
           ref={input}
           type="range"
           aria-label={label}
-          aria-valuetext={formatTime(displayed)}
+          aria-valuetext={enabled ? formatTime(displayed) + ' / ' + formatTime(duration) : undefined}
           min={0}
           max={enabled ? duration : 1}
           step={0.1}
           value={enabled ? Math.min(displayed, duration) : 0}
           disabled={!enabled}
+          onKeyDown={event => {
+            const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key]
+            if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+            event.preventDefault()
+            event.stopPropagation()
+            onSeek(Math.max(0, Math.min(duration, time + direction * 5)))
+          }}
           onChange={event => { if (!pointer.current) onSeek(event.currentTarget.valueAsNumber) }}
         />
       </div>

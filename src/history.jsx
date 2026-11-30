@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { IBack, IChevronRight, IClose } from './hghub-icons.jsx'
+import { IBack, IChevronRight, IClose, IHistory } from './hghub-icons.jsx'
+import { SearchIcon, TrashIcon } from './library-icons.jsx'
 import { IconButton } from './player-controls.jsx'
 import { clearWatchHistory, groupWatchHistory, historyEpisodeLabel, readWatchHistory, removeWatchEntry, watchPercentage } from './watch-history.js'
 import { episodeKey, historySourceName } from './sources.js'
@@ -20,6 +21,8 @@ export function WatchHistory({
   const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(new Set())
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(document.documentElement.lang || undefined,
+    { year: 'numeric', month: 'numeric', day: 'numeric' }), [])
   const filterChoices = useMemo(() => {
     const choices = new Map()
     for (const entry of entries ?? []) {
@@ -89,16 +92,30 @@ export function WatchHistory({
   }
 
   return (
-    <div className="djp-catalog-view">
-      <header ref={heading} className="djp-catalog-head" tabIndex={-1}>
+    <div className="djp-catalog-view djp-library-view">
+      <header className="djp-catalog-head">
+        <h2 ref={heading} tabIndex={-1}>{t('historyTitle')}</h2>
         <IconButton label={t(backLabel)} onClick={onBack}><IBack size={21} /></IconButton>
-        <h2>{t('historyTitle')}</h2>
         {Boolean(entries?.length) && <button type="button" className="djp-text-button"
           disabled={opening || Boolean(confirm)} onClick={event => confirmRemoval('all', event.currentTarget)}>{t('historyClear')}</button>}
       </header>
       {Boolean(entries?.length) && <div className="djp-source-tools">
-        <input ref={searchField} type="search" maxLength={100} aria-label={t('historySearch')} placeholder={t('historySearch')}
-          value={query} disabled={Boolean(confirm) || opening} onChange={event => setQuery(event.currentTarget.value)} />
+        <div className="djp-library-search">
+          <SearchIcon />
+          <input ref={searchField} type="search" maxLength={100} aria-label={t('historySearch')} placeholder={t('historySearch')}
+            value={query} disabled={Boolean(confirm) || opening} onChange={event => setQuery(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing && query) {
+                event.preventDefault()
+                event.stopPropagation()
+                setQuery('')
+              }
+            }} />
+          {query && <IconButton label={t('historyResetSearch')} disabled={Boolean(confirm) || opening} onClick={() => {
+            setQuery('')
+            searchField.current.focus()
+          }}><IClose size={15} /></IconButton>}
+        </div>
         {filterChoices.size > 1 && <select className="djp-history-filter" aria-label={t('historySourceFilter')}
           value={activeFilter} disabled={Boolean(confirm) || opening} onChange={event => setFilter(event.currentTarget.value)}>
           <option value="">{t('historyAllSources')}</option>
@@ -106,7 +123,9 @@ export function WatchHistory({
         </select>}
       </div>}
       <div ref={content} className="djp-catalog-content">
-        {confirm && <div ref={confirmBox} className="djp-history-confirm" tabIndex={-1}>
+        {confirm && <div ref={confirmBox} className="djp-history-confirm" tabIndex={-1}
+          role="group" aria-label={t(confirm === 'all' ? 'historyClearPrompt' : 'historyDeletePrompt')}
+          onKeyDown={event => { if (event.key === 'Escape' && !clearing) { event.stopPropagation(); setConfirm(null) } }}>
           <p>{t(confirm === 'all' ? 'historyClearPrompt' : 'historyDeletePrompt')}</p>
           {confirm !== 'all' && <strong>{historySourceName(confirm, sourceNames, t)} · {confirm.title}
             {confirm.episodic && ' · ' + historyEpisodeLabel(confirm, episodeLabel)}</strong>}
@@ -127,13 +146,12 @@ export function WatchHistory({
         {saveFailed && !error && !resumeError && <p className="djp-history-feedback" role="alert">{t('historySaveFailed')}</p>}
         {opening && <p className="djp-status" role="status">{t('sourceLoadingEpisodes')}</p>}
         {entries === null && !error && <p className="djp-status" role="status">{t('historyLoading')}</p>}
-        {entries?.length === 0 && <p className="djp-status" role="status">{t('historyEmpty')}</p>}
-        {Boolean(entries?.length) && !groups.length && <div className="djp-feedback">
+        {entries?.length === 0 && <div className="djp-library-empty"><IHistory size={26} />
+          <p className="djp-status" role="status">{t('historyEmpty')}</p>
+        </div>}
+        {Boolean(entries?.length) && !groups.length && <div className="djp-library-empty">
+          <SearchIcon size={24} />
           <span role="status">{t('historyNoResults')}</span>
-          <button type="button" className="djp-text-button" disabled={Boolean(confirm) || opening} onClick={() => {
-            setQuery('')
-            searchField.current.focus()
-          }}>{t('historyResetSearch')}</button>
         </div>}
         {groups.length > 0 && <ul className="djp-history-groups" aria-label={t('historyTitle')}>
           {groups.map(group => {
@@ -143,7 +161,12 @@ export function WatchHistory({
             return <li key={group.key} className="djp-history-group">
               <header>
                 <h3>{latest.title}</h3>
-                <small>{historySourceName(latest, sourceNames, t)}</small>
+                <div className="djp-history-meta">
+                  <small>{historySourceName(latest, sourceNames, t)}</small>
+                  {Number.isFinite(latest.updatedAt) && <time dateTime={new Date(latest.updatedAt).toISOString()}>
+                    {dateFormat.format(latest.updatedAt)}
+                  </time>}
+                </div>
               </header>
               <ul className="djp-history-episodes">
                 {visible.map(entry => {
@@ -157,10 +180,11 @@ export function WatchHistory({
                       <span>{label}{entry.preview && ' · ' + t('sourcePreview')}</span>
                       <small className="djp-history-percent">{percent}</small>
                       <IChevronRight size={17} />
+                      <progress className="djp-library-progress" aria-hidden="true" max={entry.duration} value={entry.seconds} />
                     </button>
                     <IconButton label={t('historyDeleteFor').replace('{title}', entry.title).replace('{episode}', label)}
                       disabled={opening || Boolean(confirm)} onClick={event => confirmRemoval(entry, event.currentTarget)}>
-                      <IClose size={17} />
+                      <TrashIcon />
                     </IconButton>
                   </li>
                 })}

@@ -1,7 +1,8 @@
 const debug = typeof __DJPLAYER_DEBUG__ !== 'undefined' && __DJPLAYER_DEBUG__
 
 export const zh = {
-  title: '侧栏播放器',
+  title: 'DeepSeek娘播放器',
+  playerNoun: '播放器',
   guide: '在侧栏切换来源、观看视频和选集',
   openDuringTurn: '摸鱼看剧',
   previous: '上一集',
@@ -203,6 +204,9 @@ export const zh = {
   debugTitle: '本地调试',
   player: '视频播放器',
   seek: '播放进度',
+  seekUnavailable: '暂时无法跳到这个位置，已保留当前进度。',
+  seekingTo: '跳转至 {time}',
+  seekCopyFailed: '暂时无法准备跳转，请再试一次。',
   volume: '音量',
   speed: '倍速',
   normalSpeed: '正常速度',
@@ -224,7 +228,8 @@ export const zh = {
 }
 
 export const en = {
-  title: 'Sidebar player',
+  title: 'DeepSeek娘 Player',
+  playerNoun: 'Player',
   guide: 'Switch sources and watch videos in the sidebar',
   openDuringTurn: 'Watch a short drama',
   previous: 'Previous episode',
@@ -426,6 +431,9 @@ export const en = {
   debugTitle: 'Local debug',
   player: 'Video player',
   seek: 'Playback position',
+  seekUnavailable: 'This position is not seekable yet. Your playback position was kept.',
+  seekingTo: 'Seeking to {time}',
+  seekCopyFailed: 'Could not prepare this video for seeking. Try again.',
   volume: 'Volume',
   speed: 'Playback speed',
   normalSpeed: 'Normal speed',

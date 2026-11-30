@@ -77,9 +77,9 @@ export function SourceSettings({ settings, onSave, onBack, active, t, hongguoAcc
 
   return (
     <div className="djp-catalog-view">
-      <header ref={heading} className="djp-catalog-head" tabIndex={-1}>
+      <header className="djp-catalog-head">
+        <h2 ref={heading} tabIndex={-1}>{t(editing ? editing.id ? 'sourceEdit' : 'sourceAdd' : 'sourceSettings')}</h2>
         <IconButton label={t(editing ? 'sourceSettingsBack' : 'sourcesBack')} onClick={editing ? closeEditor : onBack}><IBack size={21} /></IconButton>
-        <h2>{t(editing ? editing.id ? 'sourceEdit' : 'sourceAdd' : 'sourceSettings')}</h2>
       </header>
       {editing ? <form className="djp-catalog-content djp-settings-form" onSubmit={submit}>
         <div className="djp-setting-url">

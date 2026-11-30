@@ -84,6 +84,32 @@ export function bufferedAhead(video) {
   return 0
 }
 
+export function isTimeBuffered(ranges, seconds, duration) {
+  for (let index = 0; index < ranges.length; index++) {
+    const start = ranges.start(index)
+    const end = ranges.end(index)
+    if (start <= seconds && (seconds < end || (seconds === duration && seconds === end && start < end))) return true
+  }
+  return false
+}
+
+// Electron's DSH protocol can expose a finite same-origin MP4 with an empty
+// seek window even when the host serves byte ranges. A Blob is seekable locally.
+export function localSeekCopy(source, pageUrl) {
+  if (source.kind !== 'video') return
+  const page = new URL(pageUrl)
+  if (page.protocol !== 'dsh-app:') return
+  const address = new URL(source.url, page)
+  if (address.protocol !== page.protocol || address.host !== page.host) return
+  return async signal => {
+    const response = await fetch(address, { mode: 'same-origin', signal })
+    if (response.status !== 200) throw new Error('seekCopyFailed')
+    const file = await response.blob()
+    if (!file.size) throw new Error('seekCopyFailed')
+    return { kind: 'file', file, preview: source.preview, quality: source.quality, qualities: source.qualities }
+  }
+}
+
 export function createMediaSession(source, Hls, speculative) {
   const video = document.createElement('video')
   video.playsInline = true
@@ -95,6 +121,7 @@ export function createMediaSession(source, Hls, speculative) {
   }, { speculative })
   return {
     video,
+    localSeekCopy: localSeekCopy(source, document.baseURI),
     preview: Boolean(source.preview),
     quality: source.quality,
     qualities: source.qualities,

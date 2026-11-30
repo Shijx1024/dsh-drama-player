@@ -1,14 +1,16 @@
 .djp-shortcut {
   appearance: none;
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   inline-size: max-content;
   min-height: 28px;
-  margin-inline-start: max(16px, calc((100% - var(--dsh-chat-content-width)) / 2));
+  margin-inline-start: max(16px, calc((100% - var(--dsh-chat-content-width, 100%)) / 2));
   padding: 3px 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-secondary);
+  border: 1px solid color-mix(in srgb, #6390b5 42%, var(--dsw-alias-border-l2, #8695a4));
+  border-radius: 16px;
+  background: color-mix(in srgb, #4283b0 12%, var(--dsw-alias-bg-base, #162333));
+  color: var(--dsw-alias-label-primary, #e8f5ff);
   font: inherit;
   font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
   line-height: 18px;

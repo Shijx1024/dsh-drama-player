@@ -1,0 +1,154 @@
+.djp-library-view {
+  min-width: 0;
+  --djp-library-tint: color-mix(in srgb, var(--djp-focus) 9%, var(--djp-panel));
+}
+.djp-library-view .djp-catalog-head { padding-bottom: 5px; border-bottom: 1px solid var(--djp-edge); }
+.djp-library-view .djp-source-tools { padding-top: 12px; }
+.djp-source-tools .djp-library-search {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 3px;
+  border: 1px solid var(--djp-edge);
+  border-radius: 12px;
+  background: var(--djp-panel);
+}
+.djp-library-search:focus-within { border-color: var(--djp-focus); }
+.djp-library-search > svg { flex: none; margin-inline-start: 8px; color: var(--djp-muted); }
+.djp .djp-library-search input {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 8px 2px;
+  border: 0;
+  background: transparent;
+}
+.djp-library-search input::-webkit-search-cancel-button { display: none; }
+.djp .djp-library-search input:focus-visible { outline: none; }
+.djp .djp-library-search .djp-icon-button, .djp .djp-search-submit {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 8px;
+}
+.djp .djp-search-submit { color: var(--djp-focus); background: var(--djp-library-tint); }
+.djp .djp-search-submit:enabled:hover { background: var(--djp-surface); }
+.djp-library-view .djp-gallery { gap: 15px 9px; }
+.djp-library-view .djp-poster {
+  border-radius: 12px;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 0 0, var(--djp-library-tint), transparent 85%), var(--djp-panel);
+}
+.djp-library-view .djp-poster-fallback > svg {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--djp-library-tint);
+  color: var(--djp-muted);
+}
+.djp-poster-count {
+  position: absolute;
+  inset: auto auto 7px 7px;
+  max-width: calc(100% - 14px);
+  padding: 2px 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #10223dd9;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.djp .djp-library-progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.djp-library-progress::-webkit-progress-bar { background: var(--djp-edge); }
+.djp-library-progress::-webkit-progress-value { background: var(--djp-focus); }
+.djp-poster .djp-library-progress { position: absolute; inset: auto 0 0; border-radius: 0; }
+.djp-poster .djp-library-progress::-webkit-progress-bar { background: #0e20379e; }
+.djp-poster .djp-library-progress::-webkit-progress-value { background: #71caff; }
+.djp .djp-library-view .djp-gallery-card { border-radius: 13px; }
+.djp-library-view .djp-gallery-card strong { margin-inline: 2px; }
+.djp .djp-hongguo-tabs {
+  align-items: stretch;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--djp-edge);
+  border-radius: 11px;
+  background: var(--djp-panel);
+}
+.djp .djp-hongguo-tabs button { flex: 1 1 auto; justify-content: center; min-height: 29px; padding: 3px 5px; font-size: 12px; }
+.djp .djp-hongguo-tabs [aria-pressed="true"] {
+  color: var(--djp-focus);
+  background: var(--djp-library-tint);
+  font-weight: 650;
+}
+.djp-series-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 2px;
+  margin-bottom: 13px;
+}
+.djp-series-summary img {
+  flex: none;
+  width: clamp(48px, 18cqi, 68px);
+  aspect-ratio: 2 / 3;
+  border-radius: 9px;
+  object-fit: cover;
+}
+.djp-series-summary h3 { margin: 0; font-size: clamp(17px, 5cqi, 21px); line-height: 1.35; overflow-wrap: anywhere; }
+.djp-series-summary p { margin-top: 5px; font-size: 12px; color: var(--djp-muted); overflow-wrap: anywhere; }
+.djp-library-view .djp-series-play { min-height: 42px; border-radius: 12px; }
+.djp-episode-list-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 20px 0 8px; }
+.djp-episode-list-heading h3, .djp-library-view .djp-history-group h3 { margin: 0; font-size: 14px; }
+.djp-episode-list-heading small { color: var(--djp-muted); }
+.djp-library-view .djp-episodes { gap: 6px; }
+.djp-library-view .djp-episodes button { border: 1px solid var(--djp-edge); border-radius: 10px; background: var(--djp-panel); }
+.djp-library-view .djp-episodes button:hover { background: var(--djp-library-tint); border-color: var(--djp-focus); }
+.djp-library-view .djp-episodes [aria-current="true"] { border-color: var(--djp-focus); color: var(--djp-focus); background: var(--djp-library-tint); }
+.djp-library-view .djp-history-group { padding: 12px; border-radius: 14px; }
+.djp-library-view .djp-history-group > header { gap: 4px; margin-bottom: 8px; }
+.djp-history-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; color: var(--djp-muted); font-size: 11px; }
+.djp-history-meta small { min-width: 0; font: inherit; }
+.djp-history-meta time { font-variant-numeric: tabular-nums; }
+.djp .djp-library-view .djp-history-resume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 4px;
+  padding: 7px 8px;
+  background: var(--djp-library-tint);
+}
+.djp-library-view .djp-history-resume .djp-library-progress { grid-column: 1 / -1; }
+.djp-library-view .djp-history-resume:enabled:hover { background: var(--djp-surface); }
+.djp-library-view .djp-history-episodes { gap: 5px; }
+.djp-library-view .djp-history-episodes .djp-icon-button { align-self: center; width: 32px; height: 34px; color: var(--djp-muted); }
+.djp-library-view .djp-history-group > .djp-text-button { margin-top: 4px; color: var(--djp-focus); }
+.djp-library-empty {
+  display: grid;
+  place-items: center;
+  gap: 9px;
+  padding: 30px 12px;
+  text-align: center;
+  color: var(--djp-muted);
+}
+.djp-library-empty > svg { color: var(--djp-focus); }
+@container (max-width: 310px) {
+  .djp-library-view .djp-history-link span { display: none; }
+  .djp-library-view .djp-history-link { justify-content: center; width: 36px; }
+}
+@container (max-height: 475px) {
+  .djp-library-view .djp-source-tools { max-block-size: 44cqh; overflow-y: auto; }
+}

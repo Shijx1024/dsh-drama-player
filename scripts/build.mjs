@@ -12,7 +12,7 @@ const result = await build({
   platform: 'browser',
   format: 'cjs',
   external: ['react'],
-  loader: { '.css': 'text' },
+  loader: { '.css': 'text', '.webp': 'dataurl' },
   define: { __DJPLAYER_DEBUG__: String(process.argv.includes('--debug')) },
   minify: true,
 })
