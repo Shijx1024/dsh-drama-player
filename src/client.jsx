@@ -1,10 +1,12 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import styles from './client.css'
 import { Catalog } from './catalog.jsx'
+import { WatchHistory } from './history.jsx'
 import { localSource } from './media.js'
 import { MediaPlayer } from './player.jsx'
 import { requestSource } from './source-connection.js'
 import { en, zh } from './strings.js'
+import { turnCompletionKey } from './turn-completion.js'
 
 const namespace = 'djplayer'
 const tabId = 'dsh-plugin-djplayer'
@@ -29,11 +31,17 @@ function DebugVideo({ onPlay, t }) {
   )
 }
 
-function PlayerTab({ useTabInfo, requestSource, t }) {
+function PlayerTab({ useTabInfo, useProjection, requestSource, t }) {
   const { tab } = useTabInfo()
+  const completedTurn = useProjection(turnCompletionKey)
+  const lastCompletion = useRef(completedTurn)
   const player = useRef(null)
+  const playback = useRef(null)
   const fullscreenArea = useRef(null)
   const [watching, setWatching] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historySaveFailed, setHistorySaveFailed] = useState(false)
+  const [sourceAllowed, setSourceAllowed] = useState(false)
   const [series, setSeries] = useState(null)
   const [episodes, setEpisodes] = useState([])
   const [selection, setSelection] = useState(null)
@@ -46,18 +54,31 @@ function PlayerTab({ useTabInfo, requestSource, t }) {
   const index = source?.kind === 'upstream' ? episodes.findIndex(episode => episode.number === source.episode) : -1
 
   useLayoutEffect(() => {
+    const previous = lastCompletion.current
+    if (previous === undefined) {
+      // The first value is the existing session snapshot, not a new completion.
+      lastCompletion.current = completedTurn
+    } else if (completedTurn != null && (previous === null || completedTurn > previous)) {
+      lastCompletion.current = completedTurn
+      playback.current?.pauseForCompletion()
+    }
+  }, [completedTurn])
+
+  useLayoutEffect(() => {
     if (watching) player.current.focus({ preventScroll: true })
   }, [watching, selection])
 
-  function playEpisode(show, entries, episode) {
-    if (source?.seriesId !== show.id || source?.episode !== episode.number) {
-      setSelection({
+  function playEpisode(show, entries, episode, resume) {
+    const sameEpisode = source?.seriesId === show.id && source?.episode === episode.number
+    if (resume || !sameEpisode) {
+      setSelection(current => ({
         source: {
           kind: 'upstream', seriesId: show.id, episode: episode.number,
           title: show.title, episodeTitle: episode.title,
         },
-        attempt: 0,
-      })
+        attempt: sameEpisode ? current.attempt + 1 : 0,
+        resume,
+      }))
     }
     setSeries(show)
     setEpisodes(entries)
@@ -68,9 +89,15 @@ function PlayerTab({ useTabInfo, requestSource, t }) {
     <div className="djp" data-djplayer="">
       <style>{styles}</style>
       <div className="djp-browse" hidden={watching}>
-        <Catalog t={t} active={!watching} requestSource={requestSource} onPlay={playEpisode}
+        <Catalog t={t} active={tab.visible && !watching && !historyOpen} hidden={historyOpen}
+          sourceAllowed={sourceAllowed} onAccept={() => setSourceAllowed(true)} onHistory={() => setHistoryOpen(true)}
+          requestSource={requestSource} onPlay={playEpisode}
           current={source?.kind === 'upstream' ? source : null} />
-        {__DJPLAYER_DEBUG__ && <DebugVideo t={t} onPlay={source => {
+        {historyOpen && <WatchHistory t={t} active={tab.visible && !watching} sourceAllowed={sourceAllowed}
+          saveFailed={historySaveFailed} onCleared={() => setHistorySaveFailed(false)}
+          onAccept={() => setSourceAllowed(true)} onBack={() => setHistoryOpen(false)}
+          requestSource={requestSource} onPlay={playEpisode} />}
+        {__DJPLAYER_DEBUG__ && !historyOpen && <DebugVideo t={t} onPlay={source => {
           setSelection(current => ({ source, attempt: (current?.attempt ?? 0) + 1 }))
           setWatching(true)
         }} />}
@@ -79,8 +106,12 @@ function PlayerTab({ useTabInfo, requestSource, t }) {
         <MediaPlayer
           key={(source.kind === 'upstream' ? source.seriesId + ':' + source.episode : 'file') + ':' + selection.attempt}
           player={player}
+          playback={playback}
           fullscreenArea={fullscreenArea}
           source={source}
+          resume={selection.resume}
+          historyOpen={historyOpen}
+          setHistorySaveFailed={setHistorySaveFailed}
           episodes={index >= 0 ? episodes : []}
           watching={watching}
           tabVisible={tab.visible}

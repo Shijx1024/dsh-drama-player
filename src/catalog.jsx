@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { IBack, IChevronRight, IRefresh } from './hghub-icons.jsx'
+import { IBack, IChevronRight, IHistory, IRefresh } from './hghub-icons.jsx'
 import { IconButton } from './player-controls.jsx'
 
 export function EpisodeList({ episodes, current, onSelect, t }) {
@@ -20,7 +20,17 @@ export function EpisodeList({ episodes, current, onSelect, t }) {
   )
 }
 
-export function Catalog({ requestSource, active, current, onPlay, t }) {
+export function SourceAccess({ onAccept, onCancel, continueLabel, t }) {
+  return (
+    <div className="djp-source-entry">
+      <p>{t('sourceAge')}</p>
+      <button type="button" className="djp-primary" onClick={onAccept}>{continueLabel ?? t('sourceEnter')}</button>
+      {onCancel && <button type="button" className="djp-text-button" onClick={onCancel}>{t('cancel')}</button>}
+    </div>
+  )
+}
+
+export function Catalog({ requestSource, active, hidden, current, sourceAllowed, onAccept, onHistory, onPlay, t }) {
   const pending = useRef(null)
   const head = useRef(null)
   const [entered, setEntered] = useState(false)
@@ -31,8 +41,11 @@ export function Catalog({ requestSource, active, current, onPlay, t }) {
   const [failure, setFailure] = useState('')
 
   useEffect(() => () => pending.current?.abort(), [])
+  useEffect(() => {
+    if (active && sourceAllowed && !entered) void load(null)
+  }, [active, sourceAllowed, entered])
   useLayoutEffect(() => {
-    if (active && entered) head.current.focus({ preventScroll: true })
+    if (active) head.current.focus({ preventScroll: true })
   }, [active, entered, series])
 
   async function load(item) {
@@ -64,27 +77,25 @@ export function Catalog({ requestSource, active, current, onPlay, t }) {
   }
 
   return (
-    <div className="djp-catalog-view">
+    <div className="djp-catalog-view" hidden={hidden}>
       <header ref={head} className="djp-catalog-head" tabIndex={-1}>
         {series && <IconButton label={t('sourceBack')} onClick={back}><IBack size={21} /></IconButton>}
         <h2>{series?.title ?? t('sourceTitle')}</h2>
         {entered && !series && <IconButton label={t('sourceRefresh')} disabled={loading} onClick={() => void load(null)}>
           <IRefresh />
         </IconButton>}
+        <button type="button" className="djp-history-link" aria-label={t('historyTitle')} onClick={onHistory}>
+          <IHistory size={18} />{t('historyNav')}
+        </button>
       </header>
-      {!entered ? (
-        <div className="djp-source-entry">
-          <p>{t('sourceAge')}</p>
-          <button type="button" className="djp-primary" onClick={() => void load(null)}>{t('sourceEnter')}</button>
-        </div>
-      ) : (
+      {!sourceAllowed ? <SourceAccess onAccept={onAccept} t={t} /> : (
         <div className="djp-catalog-content">
-          {loading && <p className="djp-status" role="status">{t(series ? 'sourceLoadingEpisodes' : 'sourceLoading')}</p>}
+          {(loading || !entered) && <p className="djp-status" role="status">{t(series ? 'sourceLoadingEpisodes' : 'sourceLoading')}</p>}
           {failure && <div className="djp-feedback" role="alert">
             <span>{t(failure)}</span>
             <button type="button" className="djp-primary" onClick={() => void load(series)}>{t('retry')}</button>
           </div>}
-          {!loading && !failure && (series
+          {entered && !loading && !failure && (series
             ? <EpisodeList episodes={episodes} current={current?.seriesId === series.id ? current.episode : undefined}
                 onSelect={episode => onPlay(series, episodes, episode)} t={t} />
             : <ul className="djp-catalog" aria-label={t('sourceTitle')}>
@@ -99,7 +110,7 @@ export function Catalog({ requestSource, active, current, onPlay, t }) {
                   </li>
                 ))}
               </ul>)}
-          {!loading && !failure && (series ? episodes : items).length === 0 &&
+          {entered && !loading && !failure && (series ? episodes : items).length === 0 &&
             <p className="djp-status" role="status">{t('sourceEmpty')}</p>}
         </div>
       )}

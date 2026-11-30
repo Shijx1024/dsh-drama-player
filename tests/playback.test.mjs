@@ -1,8 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { attachMedia, localSource, seekAt } from '../src/media.js'
+import { turnCompletionProjection } from '../src/turn-completion.js'
 
 const playlist = { kind: 'hls', url: 'https://media.example.test/playlist.m3u8' }
+
+test('the session publishes a new playback pause sequence only when a turn succeeds', () => {
+  const { init, apply, wire } = turnCompletionProjection
+  const first = init()
+  const otherSession = init()
+  assert.equal(wire.view(first), null)
+  assert.equal(apply(first, { type: 'turn/start', seq: 1 }), first)
+  assert.equal(apply(first, { type: 'step/end', seq: 2 }), first)
+  const done = apply(first, { type: 'turn/end', seq: 3, data: { reason: { kind: 'completed' } } })
+  assert.equal(wire.viewSchema.parse(wire.view(done)), 3)
+  assert.equal(apply(done, { type: 'turn/end', seq: 4, data: { reason: { kind: 'aborted' } } }), done)
+  assert.equal(apply(done, { type: 'turn/end', seq: 5, data: { reason: { kind: 'blocked' } } }), done)
+  assert.equal(wire.view(otherSession), null)
+  assert.equal(apply(done, { type: 'turn/end', seq: 6, data: { reason: { kind: 'completed' } } }), 6)
+})
 
 function videoStub(nativeHls = '') {
   return {

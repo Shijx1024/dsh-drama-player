@@ -1,8 +1,10 @@
 import { queryUpstream, upstreamFailure } from './src/upstream.js'
+import { turnCompletionProjection } from './src/turn-completion.js'
 
-export const inject = ['connection']
+export const inject = ['connection', 'sessionProjections']
 
-export function apply(ctx) {
+export async function apply(ctx) {
+  await ctx.sessionProjections.register(turnCompletionProjection)
   ctx.connection.fetch.register({
     path: '/api/djplayer/source',
     methods: ['POST'],

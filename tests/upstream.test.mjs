@@ -4,6 +4,15 @@ import { apply } from '../index.js'
 import { queryUpstream, upstreamFailure } from '../src/upstream.js'
 import { requestSource } from '../src/source-connection.js'
 
+async function sourceRoute() {
+  let registered
+  await apply({
+    sessionProjections: { async register() {} },
+    connection: { fetch: { register(route) { registered = route } } },
+  })
+  return registered
+}
+
 test('catalog queries are fixed and only expose playlist metadata', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
     status: 1,
@@ -25,8 +34,7 @@ test('invalid identifiers never open an upstream session', async t => {
 })
 
 test('the DSH route correlates errors and disallows storing its response', async () => {
-  let registered
-  apply({ connection: { fetch: { register(route) { registered = route } } } })
+  const registered = await sourceRoute()
   assert.equal(registered.path, '/api/djplayer/source')
   const response = await registered.fetch(new Request('https://example.test/api/djplayer/source', {
     method: 'POST',
@@ -41,8 +49,7 @@ test('the DSH route correlates errors and disallows storing its response', async
 })
 
 test('the DSH route distinguishes upstream DNS failure, timeout, and HTTP rejection by the gateway', async t => {
-  let registered
-  apply({ connection: { fetch: { register(route) { registered = route } } } })
+  const registered = await sourceRoute()
   const scenarios = [
     [() => { throw new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } }) }, 'sourceDns'],
     [() => { throw new DOMException('Timed out', 'TimeoutError') }, 'sourceTimeout'],
