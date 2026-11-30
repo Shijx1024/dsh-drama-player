@@ -69,6 +69,7 @@ export class NextEpisode {
     const buffered = () => {
       const target = Math.min(3, video.duration)
       if (video.readyState >= 2 && target > 0 && bufferedAhead(video) >= target - 0.05) {
+        entry.warmed = true
         stop()
         session.rest()
       }
@@ -83,17 +84,28 @@ export class NextEpisode {
     else buffered()
   }
 
-  async take(seriesId, episode, signal) {
+  available(seriesId, episode) {
     const entry = this.entry
     if (!entry || entry.key !== episodeKey(seriesId, episode)
-      || entry.expires <= this.now() + refreshMargin || entry.session?.failed) {
+      || entry.expires <= this.now() + refreshMargin || entry.session?.failed) return
+    return entry
+  }
+
+  takeReady(seriesId, episode) {
+    const entry = this.available(seriesId, episode)
+    if (!entry?.warmed || entry.session.video.readyState < 3) return
+    this.detach(entry)
+    return entry.session
+  }
+
+  async take(seriesId, episode, signal) {
+    const entry = this.available(seriesId, episode)
+    if (!entry) {
       this.clear()
       return
     }
 
-    this.entry = undefined
-    clearTimeout(entry.expiryTimer)
-    entry.stopWatching?.()
+    this.detach(entry)
     const cancel = () => entry.controller.abort()
     if (signal.aborted) cancel()
     else signal.addEventListener('abort', cancel, { once: true })
@@ -107,13 +119,21 @@ export class NextEpisode {
     }
   }
 
-  discard(entry) {
-    if (this.entry !== entry) return
+  detach(entry) {
     this.entry = undefined
     clearTimeout(entry.expiryTimer)
     entry.stopWatching?.()
+  }
+
+  discard(entry) {
+    if (this.entry !== entry) return
+    this.detach(entry)
     entry.controller.abort()
     entry.session?.dispose()
+  }
+
+  stopWarmup() {
+    if (this.entry && !this.entry.warmed) this.discard(this.entry)
   }
 
   clear() {

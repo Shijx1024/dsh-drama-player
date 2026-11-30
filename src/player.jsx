@@ -56,6 +56,8 @@ export function MediaPlayer({
   const [controlError, setControlError] = useState('')
   const [phase, setPhase] = useState('loading')
   const [failure, setFailure] = useState('')
+  const [waitVisible, setWaitVisible] = useState(false)
+  const waitingForMedia = visible && !failure && (phase === 'loading' || phase === 'buffering')
   const [idle, wakeControls] = useIdleControls(visible && phase === 'playing'
     && !sheetOpen && !options && !controlError && !failure)
   const swipe = useVerticalSwipe(visible && !sheetOpen && !options && !failure && phase !== 'loading', onPrevious, onNext)
@@ -72,6 +74,15 @@ export function MediaPlayer({
   }), [preparation])
 
   useEffect(() => {
+    if (!waitingForMedia) {
+      setWaitVisible(false)
+      return
+    }
+    const timer = setTimeout(() => setWaitVisible(true), 200)
+    return () => clearTimeout(timer)
+  }, [waitingForMedia])
+
+  useLayoutEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     const timing = startPlaybackTiming(intentAt)
@@ -103,7 +114,10 @@ export function MediaPlayer({
         session?.dispose()
         return
       }
+      mountMedia()
+    }
 
+    function mountMedia() {
       const { video, preview } = session
       videoRef.current = video
       mediaPreview.current = preview
@@ -128,7 +142,14 @@ export function MediaPlayer({
       if (video.readyState >= 3) handlers.current.events.canplay(video)
       if (video.error) handlers.current.events.error(video)
     }
-    void open()
+
+    if (source.kind === 'upstream') session = preparation.takeReady(source.seriesId, source.episode)
+    if (session) {
+      timing('prepared-hit')
+      mountMedia()
+    } else {
+      void open()
+    }
     return () => {
       if (session) recordProgress(session.video, true)
       controller.abort()
@@ -199,7 +220,7 @@ export function MediaPlayer({
 
   function play(video) {
     wantsPlay.current = true
-    setPhase('buffering')
+    setPhase(video.readyState >= 3 ? 'starting' : 'buffering')
     video.play().catch(error => {
       if (videoRef.current !== video || !visibleRef.current || !wantsPlay.current || error.name === 'AbortError') return
       if (error.name === 'NotAllowedError') {
@@ -224,7 +245,7 @@ export function MediaPlayer({
     if (hasPlayed.current) saveProgress.current?.(video, mediaPreview.current, force)
   }
 
-  const playing = phase === 'playing' || phase === 'buffering'
+  const playing = phase === 'playing' || phase === 'starting' || phase === 'buffering'
   const hasEpisodes = episodes.length > 0
   const isMuted = muted || volume === 0
 
@@ -304,7 +325,7 @@ export function MediaPlayer({
     if (buffer === 'ready') {
       preparation.offer(source.seriesId, nextEpisode.number)
     } else if (buffer === 'low') {
-      preparation.clear()
+      preparation.stopWarmup()
     }
   }
 
@@ -334,7 +355,7 @@ export function MediaPlayer({
 
   function waiting(video) {
     if (!video.paused) {
-      if (nextEpisodeBufferState(video) !== 'finishing') preparation.clear()
+      if (nextEpisodeBufferState(video) !== 'finishing') preparation.stopWarmup()
       setPhase('buffering')
     }
   }
@@ -358,7 +379,6 @@ export function MediaPlayer({
         }
         setDuration(video.duration)
         updateBuffer(video)
-        setPhase(current => current === 'loading' ? 'ready' : current)
       },
       durationchange(video) {
         setDuration(video.duration)
@@ -385,7 +405,7 @@ export function MediaPlayer({
       canplay: readyToPlay,
       play(video) {
         if (!visibleRef.current || !wantsPlay.current) video.pause()
-        else setPhase('buffering')
+        else setPhase(video.readyState >= 3 ? 'starting' : 'buffering')
       },
       playing(video) {
         if (!visibleRef.current || !wantsPlay.current) {
@@ -475,7 +495,7 @@ export function MediaPlayer({
             <span>{t(failure)}</span>
             <button type="button" className="djp-primary" onClick={() => retry(false)}>{t('retry')}</button>
           </div>
-        ) : (phase === 'loading' || phase === 'buffering') && (
+        ) : waitingForMedia && waitVisible && (
           <span className="djp-stage-message djp-stage-status" role="status">
             <i aria-hidden="true" />{t(phase === 'loading' && retryState?.automatic ? 'recovering' : phase)}
           </span>

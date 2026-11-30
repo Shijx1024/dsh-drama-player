@@ -124,11 +124,15 @@ test('next episode promotion reuses the buffered element and stops speculative l
   await Promise.resolve()
   assert.equal(requests.length, 1)
   assert.equal(session.rested, undefined)
-  session.video.readyState = 3
+  assert.equal(next.takeReady(20, 2), undefined)
+  session.video.readyState = 2
   session.video.buffered.length = 1
   session.video.dispatchEvent(new Event('progress'))
   assert.equal(session.rested, true)
-  assert.equal(await next.take(20, 2, new AbortController().signal), session)
+  assert.equal(next.takeReady(20, 2), undefined)
+  session.video.readyState = 3
+  next.stopWarmup()
+  assert.equal(next.takeReady(20, 2), session)
   session.video.dispatchEvent(new Event('error'))
   next.clear()
   assert.equal(session.disposed, undefined)
@@ -154,7 +158,7 @@ test('stopping speculation aborts stale resolution and blocks an immediate retry
   }, () => assert.fail('Cancelled speculation attached a source'), () => now)
   t.after(() => next.clear())
   next.offer(21, 3)
-  next.clear()
+  next.stopWarmup()
   assert.equal(signal.aborted, true)
   next.offer(21, 3)
   assert.equal(calls, 1)
