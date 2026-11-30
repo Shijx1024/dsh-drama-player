@@ -150,6 +150,17 @@ test('the final time update preserves the next episode until automatic advance',
   assert.equal(nextEpisodeBufferState(video), 'low')
 })
 
+test('next-episode warming reserves eight seconds at the current playback speed', () => {
+  const { video } = testSession()
+  video.buffered.length = 1
+  video.buffered.end = () => 10
+  assert.equal(nextEpisodeBufferState(video), 'ready')
+  video.playbackRate = 2
+  assert.equal(nextEpisodeBufferState(video), 'low')
+  video.buffered.end = () => 16
+  assert.equal(nextEpisodeBufferState(video), 'ready')
+})
+
 test('identical item and episode IDs from different sources cannot promote the same prebuffer', async t => {
   const session = testSession()
   const offered = []
@@ -286,6 +297,7 @@ test('only a same-origin DSH video can be reopened as a seekable local file', as
   const [address, options] = request.mock.calls[0].arguments
   assert.equal(address.href, 'dsh-app://app/fixture.mp4')
   assert.equal(options.mode, 'same-origin')
+  assert.equal(options.cache, 'no-store')
   assert.equal(options.signal, controller.signal)
   assert.equal(result.kind, 'file')
   assert.equal(result.preview, true)
@@ -294,6 +306,10 @@ test('only a same-origin DSH video can be reopened as a seekable local file', as
   assert.equal(await result.file.text(), 'fixture')
   request.mock.mockImplementation(async () => new Response('partial', { status: 206 }))
   await assert.rejects(copy(controller.signal), /seekCopyFailed/)
+  for (const headers of [{ 'content-length': '800' }, { 'content-range': 'bytes 0-6/800' }]) {
+    request.mock.mockImplementation(async () => new Response('partial', { headers }))
+    await assert.rejects(copy(controller.signal), /seekCopyFailed/)
+  }
 })
 
 test('resume waits for the target range and a manual seek on the local file may reach the end', () => {
@@ -366,9 +382,25 @@ test('completed episodes replay, previews keep separate positions and ended reac
     assert.equal(progress.restore(video, false), false)
     assert.equal(video.currentTime, 0)
     assert.equal(progress.position, null)
+    video.readyState = 4
+    video.currentTime = 89.8
+    progress.capture(video, false)
     video.ended = true
     video.currentTime = 89.9
     progress.capture(video, false)
     assert.equal(progress.position.seconds, 90)
+  }
+})
+
+test('premature EOF preserves the last played position even if the media clock snaps to duration', () => {
+  for (const finalTime of [5.9, 12]) {
+    const video = { currentTime: 5.9, duration: 12, readyState: 4, ended: false, playbackRate: 2 }
+    const progress = new PlaybackProgress()
+    progress.capture(video, false)
+    video.ended = true
+    video.currentTime = finalTime
+    assert.equal(progress.completed(video), false)
+    progress.capture(video, false)
+    assert.equal(progress.position.seconds, 5.9)
   }
 })

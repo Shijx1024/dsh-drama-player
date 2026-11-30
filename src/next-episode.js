@@ -13,7 +13,7 @@ export function nextEpisodeBufferState(video) {
   const remaining = video.duration - video.currentTime
   // The final frames naturally consume the buffer. Keep a prepared episode for ended.
   if (remaining <= 0.25) return 'finishing'
-  return bufferedAhead(video) >= Math.min(8, remaining - 0.25) ? 'ready' : 'low'
+  return bufferedAhead(video) >= Math.min(8 * (video.playbackRate || 1), remaining - 0.25) ? 'ready' : 'low'
 }
 
 export class NextEpisode {

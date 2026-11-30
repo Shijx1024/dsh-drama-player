@@ -102,11 +102,19 @@ export function localSeekCopy(source, pageUrl) {
   const address = new URL(source.url, page)
   if (address.protocol !== page.protocol || address.host !== page.host) return
   return async signal => {
-    const response = await fetch(address, { mode: 'same-origin', signal })
-    if (response.status !== 200) throw new Error('seekCopyFailed')
-    const file = await response.blob()
-    if (!file.size) throw new Error('seekCopyFailed')
-    return { kind: 'file', file, preview: source.preview, quality: source.quality, qualities: source.qualities }
+    try {
+      const response = await fetch(address, { mode: 'same-origin', cache: 'no-store', signal })
+      if (response.status !== 200 || response.headers.has('content-range')) throw new Error()
+      const file = await response.blob()
+      const length = response.headers.get('content-length')
+      if (!file.size || (length !== null && !response.headers.has('content-encoding') && file.size !== Number(length))) {
+        throw new Error()
+      }
+      return { kind: 'file', file, preview: source.preview, quality: source.quality, qualities: source.qualities }
+    } catch {
+      signal.throwIfAborted()
+      throw new Error('seekCopyFailed')
+    }
   }
 }
 

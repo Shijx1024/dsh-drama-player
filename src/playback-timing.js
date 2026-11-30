@@ -16,3 +16,26 @@ export function startPlaybackTiming(intentAt = performance.now()) {
 export function readPlaybackTimings() {
   return timings.slice()
 }
+
+// Keep the first failure across the retry/remount so a later error cannot hide its cause.
+const interruptionKey = 'djplayer.last-interruption.v1'
+let lastInterruption
+
+export function rememberInterruption(reason, status, video, position, ahead) {
+  const entry = {
+    at: Date.now(), reason,
+    seconds: position?.seconds ?? null, duration: position?.duration ?? null,
+    mediaTime: video && Number.isFinite(video.currentTime) ? video.currentTime : null,
+    ahead, code: video?.error?.code ?? null, status: Number.isInteger(status) ? status : null,
+  }
+  lastInterruption = entry
+  try { localStorage.setItem(interruptionKey, JSON.stringify(entry)) } catch { /* memory-only */ }
+}
+
+export function readInterruption() {
+  if (lastInterruption) return lastInterruption
+  try {
+    const entry = JSON.parse(localStorage.getItem(interruptionKey))
+    return typeof entry?.reason === 'string' && Number.isFinite(entry.at) ? entry : null
+  } catch { return null }
+}

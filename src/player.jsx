@@ -2,11 +2,11 @@ import React, { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, 
 import Hls from 'hls.js/light'
 import { EpisodeList } from './catalog.jsx'
 import { IBack, IChevronUp, IClose, ICompress, IExpand, INext, IPlayF, IPrevious, IRefresh, IVol, IVolMute } from './hghub-icons.jsx'
-import { createMediaSession, formatTime, isTimeBuffered, requiresFreshMedia } from './media.js'
+import { bufferedAhead, createMediaSession, formatTime, isTimeBuffered, localSeekCopy, requiresFreshMedia } from './media.js'
 import { nextEpisodeBufferState } from './next-episode.js'
 import { IconButton, PlaybackOptions } from './player-controls.jsx'
 import { PlaybackProgress } from './playback-progress.js'
-import { startPlaybackTiming } from './playback-timing.js'
+import { rememberInterruption, startPlaybackTiming } from './playback-timing.js'
 import { SeekBar } from './seek.jsx'
 import { useIdleControls } from './use-idle-controls.js'
 import { useVerticalSwipe } from './use-vertical-swipe.js'
@@ -40,6 +40,7 @@ export function MediaPlayer({
   const autoStartPending = useRef(retryState?.autoStart ?? true)
   const wantsPlay = useRef(autoStartPending.current)
   const pausedForCompletion = useRef(retryState?.completionPaused ?? false)
+  const recoveryAttempt = retryState?.recoveryAttempt ?? 0
   const failed = useRef(false)
   const touchWake = useRef(false)
   const overlay = useRef(null)
@@ -101,7 +102,7 @@ export function MediaPlayer({
     const controller = new AbortController()
     const { signal } = controller
     const timing = startPlaybackTiming(intentAt)
-    let session, frame
+    let session, frame, retryTimer
     timing('selection')
     if (source.kind === 'catalog') saveProgress.current = trackWatchProgress(source, setHistorySaveFailed, nextEpisode)
     window.addEventListener('pagehide', () => recordProgress(videoRef.current, true), { signal })
@@ -116,7 +117,11 @@ export function MediaPlayer({
             const resolved = await resolveMedia(source, signal, retryState?.refresh === true)
             if (signal.aborted) return
             timing('address-ready', started)
-            session = createPlayerMedia(resolved)
+            // A full seekable copy can recover a DSH response that failed during range playback.
+            const copy = recoveryAttempt ? localSeekCopy(resolved, document.baseURI) : undefined
+            const media = copy ? await copy(signal) : resolved
+            if (signal.aborted) return
+            session = createPlayerMedia(media)
           }
         } else {
           preparation.clear()
@@ -166,10 +171,13 @@ export function MediaPlayer({
     if (session) {
       timing(retryState?.seekMedia ? 'seek-ready' : 'prepared-hit')
       mountMedia()
+    } else if (recoveryAttempt > 1) {
+      retryTimer = setTimeout(open, 1000)
     } else {
       void open()
     }
     return () => {
+      clearTimeout(retryTimer)
       pendingSeek.current?.controller.abort()
       pendingSeek.current = null
       copyLocalMedia.current = null
@@ -328,7 +336,7 @@ export function MediaPlayer({
       const seekMedia = await copyLocalMedia.current(request.controller.signal)
       if (request.controller.signal.aborted || !visibleRef.current) return
       onRetry({ seconds: request.seconds, duration: video.duration, preview: mediaPreview.current }, {
-        seekMedia, explicitSeek: true, autoStart: wantsPlay.current, completionPaused: pausedForCompletion.current,
+        seekMedia, recoveryAttempt, explicitSeek: true, autoStart: wantsPlay.current, completionPaused: pausedForCompletion.current,
       })
     } catch {
       if (!request.controller.signal.aborted) {
@@ -423,9 +431,9 @@ export function MediaPlayer({
   function retry(automatic) {
     preparation.clear()
     onRetry(progress.position, {
-      autoStart: visibleRef.current && wantsPlay.current,
-      completionPaused: pausedForCompletion.current,
-      automatic,
+      autoStart: visibleRef.current && (!automatic || wantsPlay.current),
+      completionPaused: automatic && pausedForCompletion.current,
+      recoveryAttempt: automatic ? recoveryAttempt + 1 : 0,
       refresh: true,
     })
   }
@@ -442,13 +450,17 @@ export function MediaPlayer({
     })
   }
 
-  function handleFailure(reason, status, nativeNetwork = false) {
+  function handleFailure(reason, status) {
     if (failed.current) return
     const video = videoRef.current
     if (video) progress.capture(video, mediaPreview.current)
     failed.current = true
-    const recoverable = nativeNetwork || requiresFreshMedia(status)
-    if (source.kind === 'catalog' && recoverable && visibleRef.current && !retryState?.automatic) {
+    const recoverable = ['mediaEndedEarly', 'mediaError', 'mediaDecodeFailed', 'mediaUnsupported',
+      'hlsNetworkError', 'mediaNetworkFailed', 'seekCopyFailed'].includes(reason) || requiresFreshMedia(status)
+    if (recoverable && recoveryAttempt === 0) {
+      rememberInterruption(reason, status, video, progress.position, video ? bufferedAhead(video) : null)
+    }
+    if (source.kind === 'catalog' && recoverable && visibleRef.current && recoveryAttempt < 2) {
       retry(true)
     } else {
       preparation.clear()
@@ -489,7 +501,7 @@ export function MediaPlayer({
         prepareNext(video)
       },
       timeupdate(video) {
-        if (!video.error && !failed.current && !video.seeking && video.readyState >= 2) setTime(video.currentTime)
+        if (!video.error && !failed.current && !video.ended && !video.seeking && video.readyState >= 2) setTime(video.currentTime)
         if (!video.paused) {
           recordProgress(video, false)
           prepareNext(video)
@@ -512,6 +524,7 @@ export function MediaPlayer({
           return
         }
         hasPlayed.current = true
+        progress.capture(video, mediaPreview.current)
         setPhase('playing')
         prepareNext(video)
       },
@@ -528,6 +541,11 @@ export function MediaPlayer({
         }
       },
       ended(video) {
+        if (!video.ended || video.seeking || pendingSeek.current || failed.current) return
+        if (!progress.completed(video)) {
+          handleFailure('mediaEndedEarly')
+          return
+        }
         recordProgress(video, true)
         setPhase('ended')
         if (swipe.isSwitching()) return
@@ -536,8 +554,9 @@ export function MediaPlayer({
       },
       error(video) {
         const { error } = video
-        if (error && error.code !== 1) handleFailure('mediaError', undefined,
-          error.code === 2 || (error.code === 4 && Boolean(onQuality)))
+        if (!error || error.code === 1) return
+        const reason = { 2: 'mediaNetworkFailed', 3: 'mediaDecodeFailed', 4: 'mediaUnsupported' }[error.code]
+        handleFailure(reason ?? 'mediaError')
       },
     },
   }
@@ -603,7 +622,7 @@ export function MediaPlayer({
                 style={{ height, animationDelay: (index * 75 - 1120) + 'ms' }} />)}
             </span>
             <span>{seekWait ? t('seekingTo').replace('{time}', formatTime(seekWait.seconds))
-              : t(phase === 'loading' && retryState?.automatic ? 'recovering' : phase)}</span>
+              : t(phase === 'loading' && recoveryAttempt ? 'recovering' : phase)}</span>
           </div>
         )}
         <footer className="djp-watch-foot">

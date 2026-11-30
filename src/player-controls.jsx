@@ -1,6 +1,8 @@
 // Playback controls adapted from HGhub's PlayerControls.tsx (revision 1d6cc47).
 import React, { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { ICheck, IMore, ISpeed } from './hghub-icons.jsx'
+import { readInterruption } from './playback-timing.js'
+import { formatTime } from './media.js'
 import { speeds } from './settings.js'
 
 export function IconButton({ label, shortcut, children, ...props }) {
@@ -10,6 +12,21 @@ export function IconButton({ label, shortcut, children, ...props }) {
       {children}
     </button>
   )
+}
+
+function LastInterruption({ t }) {
+  const [entry] = React.useState(readInterruption)
+  if (!entry) return null
+  return <details className="djp-interruption">
+    <summary>{t('lastInterruption')}</summary>
+    <div>{new Date(entry.at).toLocaleString()}</div>
+    <div>{t(entry.reason)}</div>
+    <div>{t('lastPosition')} {formatTime(entry.seconds)} / {formatTime(entry.duration)}</div>
+    <div>{t('mediaClock')} {formatTime(entry.mediaTime)}</div>
+    <div>{t('bufferAtFailure')} {entry.ahead == null ? '–' : entry.ahead.toFixed(1) + ' s'}</div>
+    {entry.code != null && <div>MediaError {entry.code}</div>}
+    {entry.status != null && <div>HTTP {entry.status}</div>}
+  </details>
 }
 
 export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, onVolume, onAutoNext,
@@ -103,6 +120,7 @@ export function PlaybackOptions({ speed, volume, autoNext, hasEpisodes, onRate, 
             <span>{t('autoNext')}</span>
             <input type="checkbox" checked={autoNext} onChange={event => onAutoNext(event.currentTarget.checked)} />
           </label>}
+          <LastInterruption t={t} />
         </div>
       )}
     </div>
