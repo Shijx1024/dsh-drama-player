@@ -1,4 +1,5 @@
 import { createHongguo, hongguoFailure, hongguoMediaPath } from './src/hongguo/source.js'
+import { createDesktopMedia } from './src/hongguo/desktop-media.js'
 import { createUpstreamSource, upstreamFailure } from './src/upstream.js'
 import { turnCompletionProjection } from './src/turn-completion.js'
 
@@ -8,7 +9,11 @@ export async function apply(ctx) {
   await ctx.sessionProjections.register(turnCompletionProjection)
   const queryUpstream = createUpstreamSource()
   const hongguo = createHongguo()
-  ctx.effect(() => () => hongguo.dispose())
+  const desktopMedia = createDesktopMedia(hongguo.media)
+  ctx.effect(() => () => {
+    desktopMedia.dispose()
+    hongguo.dispose()
+  })
   ctx.connection.fetch.register({
     path: '/api/djplayer/source',
     methods: ['POST'],
@@ -27,6 +32,10 @@ export async function apply(ctx) {
           result = { ok: false, error: { code: 'sourceUnknown', message: 'sourceUnknown', details: {} } }
         } else {
           const value = source === 'hongguo' ? await hongguo.query(payload, request.signal) : await queryUpstream(payload, request.signal)
+          if (source === 'hongguo' && payload.operation === 'play' && payload.desktop === true) {
+            const desktopUrl = await desktopMedia.url(value.url)
+            if (desktopUrl) value.desktopUrl = desktopUrl
+          }
           result = { ok: true, value }
         }
       } catch (error) {

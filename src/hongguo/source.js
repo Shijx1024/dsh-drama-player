@@ -134,22 +134,23 @@ export function createHongguo({
     return target.vid
   }
 
-  function streamAll(track, media, signal) {
-    let offset = 0
+  async function readBody(track, { start, end }, signal) {
+    const firstEnd = Math.min(start + streamChunkBytes, end)
+    const first = await reader.read(track, { start, end: firstEnd }, signal)
+    if (firstEnd === end) return first.bytes
+    // DSH's media loader can treat a capped open-ended response as EOF. Deliver
+    // the requested span in one response, with bounded reads from the CDN.
+    let offset = firstEnd
     return new ReadableStream({
+      start(controller) {
+        controller.enqueue(first.bytes)
+      },
       async pull(controller) {
-        if (offset >= media.size) {
-          controller.close()
-          return
-        }
-        const end = Math.min(offset + streamChunkBytes, media.size)
-        const { bytes } = await reader.read(track, { start: offset, end }, signal)
-        if (!bytes.length) {
-          controller.error(new HongguoError('hongguoNoStream'))
-          return
-        }
-        offset += bytes.length
+        const next = Math.min(offset + streamChunkBytes, end)
+        const { bytes } = await reader.read(track, { start: offset, end: next }, signal)
+        offset = next
         controller.enqueue(bytes)
+        if (offset === end) controller.close()
       },
     })
   }
@@ -334,7 +335,8 @@ export function createHongguo({
         'cache-control': 'no-store',
       }
       const unsat = { status: 416, headers: { ...headers, 'content-range': 'bytes */' + media.size } }
-      const range = parseRange(request.headers.get('range') ?? '', media.size)
+      const rangeHeader = request.headers.get('range')
+      const range = parseRange(rangeHeader, media.size)
       if (!range || range.unsatisfiable) return new Response(null, unsat)
       if (request.method === 'HEAD') {
         return new Response(null, {
@@ -345,25 +347,14 @@ export function createHongguo({
           },
         })
       }
-      if (!request.headers.get('range')) {
-        return new Response(streamAll(track, media, request.signal), {
-          headers: { ...headers, 'content-length': String(media.size) },
-        })
-      }
-      let slice
       try {
-        slice = await reader.read(track, range, request.signal)
+        const body = await readBody(track, range, request.signal)
+        headers['content-length'] = String(range.end - range.start)
+        if (rangeHeader) headers['content-range'] = 'bytes ' + range.start + '-' + (range.end - 1) + '/' + media.size
+        return new Response(body, { status: rangeHeader ? 206 : 200, headers })
       } catch (error) {
         return failure(error)
       }
-      return new Response(slice.bytes, {
-        status: 206,
-        headers: {
-          ...headers,
-          'content-length': String(slice.bytes.length),
-          'content-range': 'bytes ' + range.start + '-' + (range.start + slice.bytes.length - 1) + '/' + media.size,
-        },
-      })
     },
   }
 }

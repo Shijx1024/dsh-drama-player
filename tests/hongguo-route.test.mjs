@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createHongguo, hongguoMediaPath } from '../src/hongguo/source.js'
+import { createDesktopMedia } from '../src/hongguo/desktop-media.js'
 import { createAccount } from '../src/hongguo/account.js'
 import { buildCencMp4, rangeFetch } from './support/cenc-fixture.mjs'
 
@@ -53,6 +54,51 @@ test('the media route answers a range request with decrypted media', async () =>
   assert.equal(body.length, fixture.file.length)
   assert.deepEqual(body.subarray(fixture.mdatStart + 8), Buffer.concat(fixture.samples))
   assert.equal(body.includes('encv'), false)
+})
+
+test('one open-ended MP4 request serves decrypted data through the last frame', async () => {
+  const fixture = buildCencMp4({ count: 32, extraPayloadBytes: 128 * 1024 })
+  const calls = []
+  const hongguo = createHongguo({ dataDir, signer, fetchImpl: upstreamFor(fixture, calls) })
+  const end = fixture.file.length
+  const samples = Buffer.concat(fixture.samples)
+  const expected = Buffer.concat([fixture.file.subarray(0, fixture.mdatStart + 8), samples])
+  const sampleStart = fixture.mdatStart + 8
+  for (const [header, start, stop] of [
+    ['bytes=0-', 0, end],
+    [`bytes=${sampleStart + 7}-${end - 12}`, sampleStart + 7, end - 11],
+    [`bytes=-${end - sampleStart - 8}`, sampleStart + 8, end],
+    [null, 0, end],
+  ]) {
+    const response = await hongguo.media(request(header ? { range: header } : {}))
+    assert.equal(response.status, header ? 206 : 200)
+    const body = Buffer.from(await response.arrayBuffer())
+    assert.equal(body.length, stop - start)
+    assert.equal(response.headers.get('content-range'), header ? `bytes ${start}-${stop - 1}/${end}` : null)
+    assert.equal(Number(response.headers.get('content-length')), body.length)
+    assert.deepEqual(body.subarray(Math.max(0, sampleStart - start)), expected.subarray(Math.max(start, sampleStart), stop))
+  }
+  for (const { range } of calls.filter(call => call.range)) {
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range)
+    assert.ok(Number(end) - Number(start) + 1 <= 3 * 1024 * 1024)
+  }
+})
+
+test('a shortened CDN chunk errors the media stream instead of ending it successfully', async () => {
+  const fixture = buildCencMp4({ count: 12, extraPayloadBytes: 128 * 1024 })
+  const upstream = upstreamFor(fixture)
+  let shortened = false
+  const hongguo = createHongguo({ dataDir, signer, async fetchImpl(url, options) {
+    const response = await upstream(url, options)
+    if (!options.headers?.range?.startsWith('bytes=1048576-')) return response
+    const bytes = Buffer.from(await response.arrayBuffer())
+    shortened = true
+    return new Response(bytes.subarray(0, bytes.length - 1), { status: 206, headers: response.headers })
+  } })
+  const response = await hongguo.media(request({ range: 'bytes=0-' }))
+  assert.equal(response.status, 206)
+  await assert.rejects(response.arrayBuffer(), { code: 'hongguoGateway' })
+  assert.equal(shortened, true)
 })
 
 test('HEAD reports the source length without a body', async () => {
@@ -119,6 +165,33 @@ test('the source operations expose catalog, episodes and a playable address', as
   assert.equal((await hongguo.media(new Request('http://127.0.0.1' + play.url, { headers: { range: 'bytes=0-31' } }))).status, 206)
   await assert.rejects(hongguo.query({ operation: 'play', id: '42', episode: 1, codecs: ['av1'] }), { code: 'hongguoCodecUnsupported' })
   await assert.rejects(hongguo.query({ operation: 'play', id: '42', episode: 9 }), { message: 'hongguoEpisodeMissing' })
+})
+
+test('desktop media serves ticketed ranges over loopback with a content length', async t => {
+  const fixture = buildCencMp4({ count: 4 })
+  const hongguo = createHongguo({ dataDir, signer, fetchImpl: upstreamFor(fixture) })
+  const desktop = createDesktopMedia(hongguo.media)
+  t.after(() => desktop.dispose())
+  const play = await hongguo.query({ operation: 'play', id: '42', episode: 1 })
+  const [address, same] = await Promise.all([desktop.url(play.url), desktop.url(play.url)])
+  assert.equal(address, same)
+  assert.equal(new URL(address).hostname, '127.0.0.1')
+  const origin = 'dsh-app://app'
+  const offset = fixture.mdatStart + 13
+  const response = await fetch(address, { headers: { origin, range: `bytes=${offset}-` } })
+  assert.equal(response.status, 206)
+  assert.equal(response.headers.get('access-control-allow-origin'), origin)
+  assert.equal(response.headers.get('content-range'), `bytes ${offset}-${fixture.file.length - 1}/${fixture.file.length}`)
+  assert.equal(Number(response.headers.get('content-length')), fixture.file.length - offset)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.concat(fixture.samples).subarray(5))
+
+  assert.equal((await fetch(address, { headers: { origin: 'https://example.test' } })).status, 403)
+  const unticketed = new URL(hongguoMediaPath + '?vid=' + vid, address)
+  assert.equal((await fetch(unticketed, { headers: { origin } })).status, 404)
+  const unknown = new URL(hongguoMediaPath + '?ticket=00000000-0000-0000-0000-000000000000', address)
+  assert.equal((await fetch(unknown, { headers: { origin } })).status, 410)
+  desktop.dispose()
+  assert.equal(await desktop.url(play.url), undefined)
 })
 
 test('playback tickets stay pinned when a different rendition is selected', async () => {

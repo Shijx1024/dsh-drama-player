@@ -105,6 +105,11 @@ test('the Huangguo adapter normalizes episodes and forwards search and playback'
   ])
 })
 
+test('only Huangguo requires age confirmation among the built-in catalogs', () => {
+  assert.equal(Boolean(huangguoSource(assert.fail).requiresConsent), true)
+  assert.equal(Boolean(hongguoSource(assert.fail).requiresConsent), false)
+})
+
 test('built-in catalogs reject episode numbers that would collide in the player', async () => {
   for (const [adapter, code] of [[huangguoSource, 'sourceChanged'], [hongguoSource, 'hongguoChanged']]) {
     for (const episodes of [[{ number: 1 }, { number: 1 }], [{ number: '1' }], null]) {

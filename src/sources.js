@@ -19,7 +19,6 @@ function hostSeriesSource(id, label, invalidResponse, request) {
   return {
     id,
     label,
-    requiresConsent: true,
     async list({ page, query, ...options }, signal) {
       const result = await request({ operation: 'catalog', page, query, ...options }, signal)
       if (!Array.isArray(result?.items) || typeof result.hasMore !== 'boolean') throw new Error(invalidResponse)
@@ -56,7 +55,10 @@ function hostSeriesSource(id, label, invalidResponse, request) {
 }
 
 export function huangguoSource(request) {
-  return hostSeriesSource(huangguoId, 'huangguoSource', 'sourceChanged', request)
+  return {
+    ...hostSeriesSource(huangguoId, 'huangguoSource', 'sourceChanged', request),
+    requiresConsent: true,
+  }
 }
 
 export function hongguoSource(request) {
@@ -67,8 +69,8 @@ export function hongguoSource(request) {
     filters(genre, signal) {
       return requestHongguo({ operation: 'catalog-filters', genre }, signal)
     },
-    resolve({ itemId, episodeId, quality, codecs }, signal, refresh) {
-      return requestHongguo({ operation: 'play', id: itemId, episode: episodeId, quality, codecs, refresh }, signal)
+    resolve({ itemId, episodeId, quality, codecs, desktop }, signal, refresh) {
+      return requestHongguo({ operation: 'play', id: itemId, episode: episodeId, quality, codecs, refresh, desktop }, signal)
     },
   }
 }

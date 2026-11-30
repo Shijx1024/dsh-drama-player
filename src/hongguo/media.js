@@ -8,12 +8,11 @@ import { HongguoError } from './api.js'
 import { decryptSample, isEncryptedMovie, looksLikeSample, readMovieBox } from './mp4.js'
 import { spadeContentKey } from './spade.js'
 
-const maxChunkBytes = 3 * 1024 * 1024
 const maxMoovBytes = 12 * 1024 * 1024
 const openCacheLimit = 4
 
 export function parseRange(header, size) {
-  if (!header) return { start: 0, end: Math.min(size, maxChunkBytes), partial: size > maxChunkBytes }
+  if (!header) return { start: 0, end: size }
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
   if (!match) return null
   const [, rawStart, rawEnd] = match
@@ -32,9 +31,7 @@ export function parseRange(header, size) {
     if (end <= start) return null
   }
   if (start >= size) return { unsatisfiable: true }
-  end = Math.min(end, size)
-  const clamped = Math.min(end, start + maxChunkBytes)
-  return { start, end: clamped, partial: start > 0 || clamped < size }
+  return { start, end: Math.min(end, size) }
 }
 
 async function readRange(address, start, end, fetchImpl, signal) {
@@ -45,11 +42,15 @@ async function readRange(address, start, end, fetchImpl, signal) {
   })
   if (response.status === 416) throw new HongguoError('hongguoNoStream')
   if (!response.ok) throw new HongguoError('hongguoGateway')
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (response.status !== 200) return bytes
   // The CDN ignored the range: only a request that starts at zero can be served.
-  if (start !== 0) throw new HongguoError('hongguoNoStream')
-  return bytes.subarray(0, Math.min(bytes.length, end - start))
+  if (response.status === 200 && start !== 0) {
+    await response.body?.cancel()
+    throw new HongguoError('hongguoNoStream')
+  }
+  const body = Buffer.from(await response.arrayBuffer())
+  const bytes = response.status === 200 ? body.subarray(0, end) : body
+  if (bytes.length !== end - start) throw new HongguoError('hongguoGateway')
+  return bytes
 }
 
 function firstBox(buffer, offset, size) {

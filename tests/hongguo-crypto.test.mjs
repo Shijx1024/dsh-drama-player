@@ -53,7 +53,7 @@ test('a byte range is decrypted sample by sample and keeps the file layout', asy
   assert.equal(media.size, fixture.file.length)
   assert.equal(media.encrypted, true)
 
-  const whole = await reader.read(track, { start: 0, end: 1024 * 1024 })
+  const whole = await reader.read(track, { start: 0, end: fixture.file.length })
   assert.equal(whole.bytes.length, fixture.file.length)
   // moov is patched in place: CENC boxes become free boxes, encv becomes avc1.
   assert.equal(whole.bytes.includes('encv'), false)
@@ -133,11 +133,12 @@ test('a wrong spade payload fails instead of serving garbage', async () => {
   await assert.rejects(reader.open(track), { message: 'hongguoDecryptFailed' })
 })
 
-test('range parsing clamps chunks and rejects malformed headers', () => {
-  assert.deepEqual(parseRange('bytes=0-', 10), { start: 0, end: 10, partial: false })
-  assert.deepEqual(parseRange('bytes=4-9', 10), { start: 4, end: 10, partial: true })
-  assert.deepEqual(parseRange('bytes=-3', 10), { start: 7, end: 10, partial: true })
-  assert.deepEqual(parseRange('bytes=0-', 9 * 1024 * 1024), { start: 0, end: 3 * 1024 * 1024, partial: true })
+test('range parsing preserves requested spans and rejects malformed headers', () => {
+  assert.deepEqual(parseRange(null, 10), { start: 0, end: 10 })
+  assert.deepEqual(parseRange('bytes=0-', 10), { start: 0, end: 10 })
+  assert.deepEqual(parseRange('bytes=4-99', 10), { start: 4, end: 10 })
+  assert.deepEqual(parseRange('bytes=-3', 10), { start: 7, end: 10 })
+  assert.deepEqual(parseRange('bytes=0-', 9 * 1024 * 1024), { start: 0, end: 9 * 1024 * 1024 })
   assert.deepEqual(parseRange('bytes=10-', 10), { unsatisfiable: true })
   assert.equal(parseRange('items=0-1', 10), null)
   assert.equal(parseRange('bytes=9-4', 10), null)

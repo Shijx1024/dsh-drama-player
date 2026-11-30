@@ -34,9 +34,9 @@ function visualSampleEntry(type, child) {
 }
 
 /** Fake length-prefixed "frames": each sample is a 4-byte length plus payload. */
-export function frames(count, seed = 1) {
+export function frames(count, seed = 1, extraPayloadBytes = 0) {
   return Array.from({ length: count }, (_, index) => {
-    const payload = Buffer.alloc(64 + ((seed * 37 + index * 53) % 97))
+    const payload = Buffer.alloc(extraPayloadBytes + 64 + ((seed * 37 + index * 53) % 97))
     for (let at = 0; at < payload.length; at++) payload[at] = (seed * 31 + index * 17 + at * 7) & 0xff
     const frame = Buffer.concat([u32(payload.length), payload])
     return frame
@@ -56,8 +56,8 @@ function encrypt(samples, key, base) {
  * `file` is the encrypted object, `plain` is the expected decrypted object with
  * the same layout (moov untouched).
  */
-export function buildCencMp4({ count = 4, key = Buffer.from('287216bfa89e662a0f748120c305e199', 'hex'), base = 0x93bc1df253ba1bf7n, encrypted = true, nestedSenc = false } = {}) {
-  const samples = frames(count)
+export function buildCencMp4({ count = 4, key = Buffer.from('287216bfa89e662a0f748120c305e199', 'hex'), base = 0x93bc1df253ba1bf7n, encrypted = true, nestedSenc = false, extraPayloadBytes = 0 } = {}) {
+  const samples = frames(count, 1, extraPayloadBytes)
   const cipher = encrypted ? encrypt(samples, key, base) : samples
   const ftyp = box('ftyp', Buffer.from('isom'), u32(512), Buffer.from('isomiso2avc1mp41'))
 

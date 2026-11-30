@@ -69,6 +69,24 @@ test('local video and native HLS release their media source on teardown', async 
   assert.equal(native.src, undefined)
 })
 
+test('desktop MP4 attaches the anonymous seekable URL and keeps the same-origin recovery address', async t => {
+  const video = videoStub()
+  const url = '/api/djplayer/media?ticket=test'
+  const desktopUrl = 'http://127.0.0.1:12345' + url
+  const source = { kind: 'video', url, desktopUrl }
+  const release = attachMedia(video, source, null, assert.fail)
+  assert.equal(video.src, desktopUrl)
+  assert.equal(video.crossOrigin, 'anonymous')
+  release()
+  const page = 'dsh-app://app/'
+  t.mock.method(globalThis, 'fetch', async address => {
+    assert.equal(address.href, new URL(url, page).href)
+    return new Response('sample', { headers: { 'content-type': 'video/mp4' } })
+  })
+  const local = await localSeekCopy(source, page)(new AbortController().signal)
+  assert.equal(await local.file.text(), 'sample')
+})
+
 test('MSE takes precedence over tentative native HLS and cleans up on failure', () => {
   const { Hls, getEngine } = mockHls()
   const failures = []

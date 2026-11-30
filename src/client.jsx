@@ -78,7 +78,7 @@ function PlayerTab({ useTabInfo, useProjection, builtIns, store, t }) {
   const quality = selection?.quality
   const codecs = useMemo(() => supportedVideoCodecs(document.createElement('video')), [])
   const resolveMedia = useCallback((entry, signal, refresh) => provider.resolve(provider.id === hongguoId
-    ? { ...entry, quality, codecs } : entry, signal, refresh), [provider, quality, codecs])
+    ? { ...entry, quality, codecs, desktop: location.protocol === 'dsh-app:' } : entry, signal, refresh), [provider, quality, codecs])
   const preparation = useMemo(() => new NextEpisode(resolveMedia, createPlayerMedia), [resolveMedia])
   const episodes = selection?.episodes ?? []
   const index = source?.kind === 'catalog' ? episodes.findIndex(episode => episode.id === source.episodeId) : -1

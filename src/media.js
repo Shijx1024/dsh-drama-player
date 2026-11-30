@@ -16,7 +16,7 @@ export function supportedVideoCodecs(video) {
 
 export function attachMedia(video, source, Hls, onError, { speculative = false } = {}) {
   const objectUrl = source.kind === 'file' ? URL.createObjectURL(source.file) : null
-  const url = objectUrl ?? source.url
+  const url = objectUrl ?? source.desktopUrl ?? source.url
   let hls
   let triedRecovery = false
 
@@ -45,6 +45,7 @@ export function attachMedia(video, source, Hls, onError, { speculative = false }
     hls.attachMedia(video)
     hls.loadSource(url)
   } else if (source.kind !== 'hls' || video.canPlayType('application/vnd.apple.mpegurl')) {
+    if (source.desktopUrl) video.crossOrigin = 'anonymous'
     video.src = url
   } else {
     onError('hlsUnavailable')

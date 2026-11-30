@@ -39,6 +39,8 @@ git clone https://github.com/Shijx1024/dsh-plugin-djplayer.git
 
 播放设置里的 **画质** 只列出当前片源和播放器支持的档位。切换画质会保留播放位置、播放或暂停状态及倍速，所选偏好应用到后续剧集。
 
+在 DSH 桌面端，红果进度条可直接从目标附近开始读取和解密。插件启用播放时会按需在本机回环地址提供带票据的媒体请求，随插件停用关闭。
+
 原生库与 unidbg 依赖来自 [hongguo-desktop v1.4.0 发布包](https://github.com/dddmiku/hongguo-desktop/releases/tag/v1.4.0)，国内签名 JAR 从 [v1.5.14 源码](https://github.com/dddmiku/hongguo-desktop/tree/v1.5.14/native/sign) 构建。维护时将 v1.4.0 的 `runtime-win-x64.zip` 传给 `scripts/import-hongguo-signer.ps1 -Archive <zip>` 校验并提取依赖，把 v1.5.14 源码放在 `ref/hongguo-desktop`，再使用 Windows x64 JDK 17 执行 `npm run build:runtime` 重建签名 JAR 和裁剪 JRE。
 
 也可以不经登录直接注入已登录 App 的会话：设置 `HONGGUO_XTT_TOKEN` 或 `HONGGUO_COOKIE`。
