@@ -157,7 +157,7 @@
 .djp h2[tabindex="-1"]:focus { outline: none; }
 .djp-source-tools { display: grid; flex: none; gap: 8px; padding-top: 8px; }
 .djp-source-tools form { display: flex; gap: 6px; }
-.djp-source-tools input, .djp-setting-url input, .djp-episode-range {
+.djp-source-tools input, .djp-episode-range {
   min-width: 0;
   width: 100%;
   min-height: 36px;
@@ -204,7 +204,6 @@
 .djp-discovery-head { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
 .djp-discovery-head h3 { font-size: 14px; margin: 0; }
 .djp-recommend-next { margin-top: 10px; }
-.djp-setting-url { display: grid; gap: 5px; }
 .djp-account {
   display: grid;
   gap: 9px;
@@ -215,10 +214,7 @@
 }
 .djp-account-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .djp-account-head span { overflow-wrap: anywhere; color: var(--djp-muted); font-size: 12px; }
-.djp-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.djp-account-actions > button { justify-self: start; }
 .djp .djp-account-notice { margin: 0; }
-.djp .djp-account-modes button[aria-pressed="true"] { background: var(--djp-surface); color: var(--djp-text); }
 .djp-qr-login { display: grid; justify-items: center; gap: 8px; text-align: center; }
 .djp-qr-code {
   box-sizing: border-box;

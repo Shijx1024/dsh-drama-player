@@ -6,7 +6,6 @@ import { createAccount, defaultDataDir } from './account.js'
 import { catalogSorts, createHongguoApi, filterDimensions, genres, HongguoError, pickTrack, resolution, trackCodec } from './api.js'
 import { guestHeaders, sessionOverrides } from './config.js'
 import { createMediaReader, parseRange } from './media.js'
-import { createPassport } from './passport.js'
 import { createQrLogin } from './qr-login.js'
 import { createBundledSigner } from './signer.js'
 
@@ -76,7 +75,6 @@ export function createHongguo({
     headers: { ...guestHeaders, ...overrides },
     session: () => account.get(),
   })
-  const passport = createPassport({ signer, fetchImpl, session: () => account.get() })
   const qr = createQrLogin({
     fetchImpl,
     async verify(credentials, signal) {
@@ -112,19 +110,6 @@ export function createHongguo({
     if (cursors.size >= 64) cursors.delete(cursors.keys().next().value)
     cursors.set(token, { scope, credentials, expires: Date.now() + 20 * 60 * 1000, offset, seen, rankSession, feedSession })
     return token
-  }
-
-  async function adopt(session, mobile) {
-    qr.cancel()
-    const saved = account.save({ ...session, mobile })
-    try {
-      const profile = await api.profile()
-      if (account.get() === saved) account.merge({ userName: profile.userName, uid: profile.uid })
-    } catch {
-      // A successful login response already proves the session. The profile call
-      // only fills in the display name, so a failure here must not drop it.
-    }
-    return account.status()
   }
 
   async function videoId(itemId, episode, signal) {
@@ -264,28 +249,6 @@ export function createHongguo({
           return qr.status(input.id)
         case 'account-qr-cancel':
           return typeof input.id === 'string' ? qr.cancel(input.id) : { status: 'cancelled' }
-        case 'account-send-code': {
-          const mobile = String(input.mobile ?? '').replace(/\D/g, '')
-          if (!/^1\d{10}$/.test(mobile)) throw new HongguoError('hongguoMobileInvalid')
-          return passport.sendCode(mobile)
-        }
-        case 'account-login': {
-          const mobile = String(input.mobile ?? '').replace(/\D/g, '')
-          const code = String(input.code ?? '').replace(/\D/g, '')
-          if (!/^1\d{10}$/.test(mobile)) throw new HongguoError('hongguoMobileInvalid')
-          if (!/^\d{4,8}$/.test(code)) throw new HongguoError('hongguoCodeInvalid')
-          const result = await passport.login(mobile, code)
-          if (result.mfa) return { mfaRequired: true, mfa: publicMfa(result.mfa) }
-          return { mfaRequired: false, account: await adopt(result.session, mobile) }
-        }
-        case 'account-verify-mfa': {
-          const code = String(input.code ?? '').replace(/\D/g, '')
-          if (!/^\d{4,8}$/.test(code)) throw new HongguoError('hongguoCodeInvalid')
-          const result = await passport.verifyMfa(String(input.mobile ?? ''), code)
-          if (result.pending) return { pending: true, error: 'hongguoMfaPending' }
-          if (!result.session) throw new HongguoError('hongguoLoginFailed')
-          return { pending: false, account: await adopt(result.session, input.mobile) }
-        }
         case 'account-logout':
           qr.cancel()
           account.clear()

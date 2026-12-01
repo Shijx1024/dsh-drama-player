@@ -31,7 +31,7 @@ git clone https://github.com/Shijx1024/dsh-plugin-djplayer.git
 
 红果短剧目录、搜索和分集由 Host 加载。播放时，Host 请求手机播放器片源，按 Range 解密 CENC 分片后回给侧栏播放器。插件内置国内签名 JAR、原生资源和裁剪后的 Windows x64 Java 17。首次需要签名时，Host 启动一个监听随机回环端口的 Java 子进程，停用插件时回收。
 
-红果播放需要登录。在登录页选择 **扫码登录** 打开二维码，用手机红果短剧 App 的「我的 → 菜单 → 扫一扫」扫描并在手机上确认。也可以选择 **验证码登录**。若验证码登录需要 2046 安全验证，按面板提示发送上行短信，再点「我已发送，继续验证」。登录态保存在本机的 `dsh-djplayer/hongguo-account.json`，可以从片库顶部的 **红果账号** 退出登录。
+打开未登录的播放器会自动显示二维码。用手机红果短剧 App 的「我的 → 菜单 → 扫一扫」扫描并确认，即可进入片库。二维码过期时点击 **刷新二维码**。登录态保存在本机的 `dsh-djplayer/hongguo-account.json`，可以从片库顶部的 **红果账号** 退出登录。
 
 进入红果后可切换 **发现、探索片库、排行榜、为你推荐**。发现从热播、新上架和实际题材标签生成不重复的片单。探索片库支持真人短剧、漫剧、AI 剧，可按题材、设定、背景和排序筛选。排行榜按作品类型提供热播榜和新剧榜。登录后可在推荐页使用 **换一批**。
 
@@ -55,7 +55,7 @@ git clone https://github.com/Shijx1024/dsh-plugin-djplayer.git
 - `src/player.jsx`、`src/media.js`、`src/seek.jsx` 分别负责播放界面、媒体加载和进度条交互。
 - `src/next-episode.js` 管理下一集缓冲和切集时的媒体接管。
 - `src/catalog.jsx` 显示目录和分集，`src/sources.js` 连接红果目录和播放接口。
-- `src/hongguo/` 是红果来源：`api.js` 请求与签名、`passport.js` 验证码登录与安全验证、`account.js` 登录态存储、`spade.js` 解包 content key、`mp4.js` 解析 CENC 盒、`media.js` 按 Range 解密、`source.js` 暴露来源操作和媒体路由。
+- `src/hongguo/` 是红果来源：`api.js` 请求与签名、`qr-login.js` 扫码登录、`account.js` 登录态存储、`spade.js` 解包 content key、`mp4.js` 解析 CENC 盒、`media.js` 按 Range 解密、`source.js` 暴露来源操作和媒体路由。
 - `scripts/build.mjs` 将 Client 和 hls.js 打包成 DSH 可加载的浏览器模块。
 - [DSH 插件开发工作流](docs/dsh-plugin-development.md) 记录通用的安装、验收和升级步骤。
 

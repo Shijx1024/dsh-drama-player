@@ -278,52 +278,9 @@ test('recommendations use an advancing offset even when the feeder omits additio
   }
 })
 
-test('the account operations log in, persist and sign out', async () => {
-  const calls = []
-  const fetchImpl = async (url, options = {}) => {
-    const address = String(url)
-    if (address.startsWith('http://sign.test')) return Response.json({ 'X-Argus': 'argus-value' })
-    calls.push(address)
-    if (address.includes('/passport/mobile/send_code/')) {
-      return Response.json({ message: 'success', data: { retry_time: 60 } })
-    }
-    if (address.includes('/passport/mobile/sms_login/')) {
-      const headers = new Headers({ 'content-type': 'application/json', 'set-cookie': 'sid_guard=s1; Path=/' })
-      return new Response(JSON.stringify({ message: 'success', data: { user_name: '阿果', user_id: 'u-1' } }), { headers })
-    }
-    if (address.includes('/reading/user/info/v')) {
-      return Response.json({ code: 0, data: { user_name: '阿果', user_id: 'u-1' } })
-    }
-    return Response.json({ code: 0, data: {} })
+test('removed SMS operations are rejected without an outbound request', async () => {
+  const source = createHongguo({ dataDir, signer, fetchImpl: assert.fail })
+  for (const operation of ['account-send-code', 'account-login', 'account-verify-mfa']) {
+    await assert.rejects(source.query({ operation }), { code: 'hongguoChanged' })
   }
-  const hongguo = createHongguo({ dataDir, signer, fetchImpl })
-  assert.deepEqual(await hongguo.query({ operation: 'account' }), {
-    loggedIn: false, userName: '', uid: '', mobile: '', savedAt: 0,
-  })
-  assert.equal((await hongguo.query({ operation: 'account-send-code', mobile: '13800138000' })).retryTime, 60)
-  const result = await hongguo.query({ operation: 'account-login', mobile: '13800138000', code: '123456' })
-  assert.equal(result.mfaRequired, false)
-  assert.equal(result.account.loggedIn, true)
-  assert.equal(result.account.userName, '阿果')
-  assert.equal(result.account.mobile, '138****8000')
-  assert.equal(calls.some(address => address.includes('/passport/mobile/sms_login/')), true)
-  const signed = await hongguo.query({ operation: 'account' })
-  assert.equal(signed.loggedIn, true)
-  assert.equal((await hongguo.query({ operation: 'account-logout' })).loggedIn, false)
-})
-
-test('invalid phone numbers never reach the passport edge', async () => {
-  let called = false
-  const hongguo = createHongguo({
-    dataDir,
-    signer,
-    fetchImpl: async url => {
-      if (String(url).startsWith('http://sign.test')) return Response.json({ 'X-Argus': 'a' })
-      called = true
-      return Response.json({})
-    },
-  })
-  await assert.rejects(hongguo.query({ operation: 'account-send-code', mobile: '123' }), { message: 'hongguoMobileInvalid' })
-  await assert.rejects(hongguo.query({ operation: 'account-login', mobile: '13800138000', code: '1' }), { message: 'hongguoCodeInvalid' })
-  assert.equal(called, false)
 })
