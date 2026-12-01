@@ -1,12 +1,9 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { HongguoQrLogin } from './hongguo-qr-login.jsx'
 
-export function HongguoAccount({ account, active, t }) {
+export function HongguoAccount({ account, status, onChange, active, t }) {
   const mobileId = useId()
   const codeId = useId()
-  const [status, setStatus] = useState(null)
-  const [statusError, setStatusError] = useState('')
-  const [statusAttempt, setStatusAttempt] = useState(0)
   const [mobile, setMobile] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState('')
@@ -16,29 +13,10 @@ export function HongguoAccount({ account, active, t }) {
   const [mfa, setMfa] = useState(null)
   const [mode, setMode] = useState('sms')
   const alive = useRef(true)
-  const heading = useRef(null)
-
-  const qrLoggedIn = useCallback(value => {
-    setStatus(value)
-    setCode('')
-    setMfa(null)
-  }, [])
-
   useEffect(() => {
     alive.current = true
-    const controller = new AbortController()
-    account({ operation: 'account' }, controller.signal).then(
-      value => {
-        if (controller.signal.aborted) return
-        if (typeof value?.loggedIn === 'boolean') setStatus(value)
-        else setStatusError('sourceTransport')
-      },
-      failure => {
-        if (!controller.signal.aborted) setStatusError(failure.message)
-      },
-    )
-    return () => { alive.current = false; controller.abort() }
-  }, [account, statusAttempt])
+    return () => { alive.current = false }
+  }, [])
 
   useEffect(() => {
     if (cooldown <= 0) return
@@ -93,7 +71,7 @@ export function HongguoAccount({ account, active, t }) {
       return
     }
     setMfa(null)
-    setStatus(result.account)
+    onChange(result.account)
     setCode('')
   }
 
@@ -113,14 +91,14 @@ export function HongguoAccount({ account, active, t }) {
       return
     }
     setMfa(null)
-    setStatus(result.account)
+    onChange(result.account)
     setCode('')
   }
 
   async function logout() {
     const result = await run('logout', () => account({ operation: 'account-logout' }))
     if (result) {
-      setStatus(result)
+      onChange(result)
       setCode('')
       setMfa(null)
       setNotice('')
@@ -128,7 +106,7 @@ export function HongguoAccount({ account, active, t }) {
     }
   }
 
-  const loggedIn = Boolean(status?.loggedIn)
+  const loggedIn = status.loggedIn
   const way = mfa?.ways?.find(item => item.way === 'mobile_up_sms_verify') ?? mfa?.ways?.[0]
 
   function selectMode(next) {
@@ -140,22 +118,14 @@ export function HongguoAccount({ account, active, t }) {
   return (
     <section className="djp-account" aria-label={t('hongguoAccount')}>
       <div className="djp-account-head">
-        <strong ref={heading} tabIndex={-1}>{t('hongguoAccount')}</strong>
-        {status && <span aria-live="polite">
+        <strong>{t('hongguoAccount')}</strong>
+        <span aria-live="polite">
           {loggedIn
             ? [status.userName, status.mobile].filter(Boolean).join(' · ') || t('hongguoAccount')
             : t('hongguoAccountGuest')}
-        </span>}
+        </span>
       </div>
-      {!status && (statusError ? <div className="djp-feedback">
-        <span role="alert">{t(statusError)}</span>
-        <button type="button" className="djp-text-button" onClick={() => {
-          heading.current.focus({ preventScroll: true })
-          setStatusError('')
-          setStatusAttempt(current => current + 1)
-        }}>{t('retry')}</button>
-      </div> : <p className="djp-account-notice djp-status" role="status">{t('hongguoAccountLoading')}</p>)}
-      {status && (loggedIn ? <button type="button" className="djp-text-button" disabled={Boolean(busy)} onClick={logout}>
+      {loggedIn ? <button type="button" className="djp-text-button" disabled={Boolean(busy)} onClick={logout}>
         {busy === 'logout' ? t('hongguoLoggingOut') : t('hongguoLogout')}
       </button> : <>
         <p className="djp-status">{t('hongguoAccountHint')}</p>
@@ -165,7 +135,7 @@ export function HongguoAccount({ account, active, t }) {
           <button type="button" className="djp-text-button" aria-pressed={mode === 'qr'} disabled={Boolean(busy)}
             onClick={() => selectMode('qr')}>{t('hongguoQrMode')}</button>
         </div>
-        {mode === 'qr' ? (active && <HongguoQrLogin account={account} onLogin={qrLoggedIn} t={t} />) : <>
+        {mode === 'qr' ? (active && <HongguoQrLogin account={account} onLogin={onChange} t={t} />) : <>
           <div className="djp-setting-url">
             <label htmlFor={mobileId}>{t('hongguoMobile')}</label>
             <input id={mobileId} type="tel" inputMode="numeric" autoComplete="tel" maxLength={11}
@@ -196,7 +166,7 @@ export function HongguoAccount({ account, active, t }) {
               </button>}
           </div>
         </>}
-      </>)}
+      </>}
       {notice && <p className="djp-account-notice djp-status" aria-live="polite">
         {t(notice).replace('{seconds}', cooldown)}
       </p>}

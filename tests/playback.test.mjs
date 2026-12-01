@@ -6,7 +6,7 @@ import { PlaybackProgress } from '../src/playback-progress.js'
 import { turnCompletionProjection } from '../src/turn-completion.js'
 
 const playlist = { kind: 'hls', url: 'https://media.example.test/playlist.m3u8' }
-const episode = (itemId, episodeId, sourceId = 'huangguo') => ({ sourceId, itemId, episodeId })
+const episode = (itemId, episodeId, sourceId = 'hongguo') => ({ sourceId, itemId, episodeId })
 
 test('the session publishes a new playback pause sequence only when a turn succeeds', () => {
   const { init, apply, wire } = turnCompletionProjection

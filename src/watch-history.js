@@ -1,4 +1,4 @@
-import { episodeKey, huangguoId } from './sources.js'
+import { episodeKey, hongguoId } from './sources.js'
 
 const storeName = 'history'
 const stateKey = 'state'
@@ -9,20 +9,7 @@ function openHistory() {
   database ??= new Promise((resolve, reject) => {
     const request = indexedDB.open('dsh-plugin-djplayer', 2)
     request.onupgradeneeded = event => {
-      if (event.oldVersion === 0) {
-        request.result.createObjectStore(storeName)
-      } else {
-        const store = request.transaction.objectStore(storeName)
-        const stored = store.get(stateKey)
-        stored.onsuccess = () => {
-          const history = stored.result
-          if (!history) return
-          const entries = history.entries.map(({ seriesId, episode, ...entry }) => ({
-            ...entry, sourceId: huangguoId, itemId: seriesId, episodeId: episode, episodeNumber: episode, episodic: true,
-          }))
-          store.put({ ...history, entries }, stateKey)
-        }
-      }
+      if (event.oldVersion === 0) request.result.createObjectStore(storeName)
     }
     request.onsuccess = () => {
       const db = request.result
@@ -46,7 +33,7 @@ async function accessHistory(change) {
       result = change ? change(previous) : previous
       if (result !== previous) store.put(result, stateKey)
     }
-    transaction.oncomplete = () => resolve(result)
+    transaction.oncomplete = () => resolve({ ...result, entries: result.entries.filter(entry => entry.sourceId === hongguoId) })
     transaction.onabort = () => reject(transaction.error)
   })
 }

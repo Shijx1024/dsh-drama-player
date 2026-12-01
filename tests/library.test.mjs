@@ -1,12 +1,35 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createAccountState } from '../src/account-state.js'
 import { createSettings } from '../src/settings.js'
 import { groupWatchHistory, historyTargetEpisode, recentUnfinishedShows, seriesPlaybackTarget } from '../src/watch-history.js'
 
-test('the old directory keeps its identity across migration and preference updates', t => {
+test('an in-flight account lookup cannot undo a later login or logout', async () => {
+  for (const loggedIn of [true, false]) {
+    const { promise, resolve } = Promise.withResolvers()
+    const session = createAccountState(() => promise)
+    const pending = session.refresh()
+    session.change({ loggedIn })
+    resolve({ loggedIn: !loggedIn })
+    await pending
+    assert.deepEqual(session.snapshot(), { status: { loggedIn }, error: '' })
+  }
+})
+
+test('an invalid account response closes the catalog and can be retried', async () => {
+  const responses = [null, { loggedIn: false }]
+  const session = createAccountState(async () => responses.shift())
+  session.change({ loggedIn: true })
+  await session.refresh()
+  assert.deepEqual(session.snapshot(), { status: null, error: 'sourceTransport' })
+  await session.refresh()
+  assert.deepEqual(session.snapshot(), { status: { loggedIn: false }, error: '' })
+})
+
+test('legacy source preferences are discarded while playback preferences survive an update', t => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   let stored = JSON.stringify({
-    jsonEnabled: false, jsonCatalog: { id: 'json:legacy', url: 'https://library.example.test/original.json' }, speed: 1.5,
+    hongguoEnabled: false, jsonEnabled: false, jsonCatalog: { id: 'json:legacy', url: 'https://library.example.test/original.json' }, speed: 1.5,
   })
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -18,23 +41,9 @@ test('the old directory keeps its identity across migration and preference updat
   })
 
   const store = createSettings()
-  const migrated = store.snapshot().customSources
-  assert.deepEqual(migrated, [{
-    id: 'json:legacy', name: '', url: 'https://library.example.test/original.json', enabled: false,
-  }])
+  assert.deepEqual(store.snapshot(), { volume: 0.8, muted: false, autoNext: true, speed: 1.5, hongguoQuality: 'best' })
   store.change({ muted: true })
-  assert.equal(store.snapshot().customSources, migrated)
-  const other = createSettings()
-  other.change(({ customSources }) => ({
-    customSources: [...customSources, { id: 'json:new', name: 'New', url: 'https://second.example.test/index.json', enabled: true }],
-  }))
-  store.change(({ customSources }) => ({
-    customSources: customSources.map(source => source.id === 'json:legacy'
-      ? { ...source, name: 'Edited', url: 'https://library.example.test/moved.json' } : source),
-  }))
-  assert.deepEqual(createSettings().snapshot().customSources.map(source => [source.id, source.name]),
-    [['json:legacy', 'Edited'], ['json:new', 'New']])
-  assert.equal(createSettings().snapshot().speed, 1.5)
+  assert.deepEqual(JSON.parse(stored), { ...store.snapshot(), speed: 1.5, muted: true })
 })
 
 test('watch history groups by source and item while retaining episode recency', () => {

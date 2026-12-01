@@ -3,10 +3,10 @@ import { IBack, IChevronRight, IClose, IHistory } from './hghub-icons.jsx'
 import { SearchIcon, TrashIcon } from './library-icons.jsx'
 import { IconButton } from './player-controls.jsx'
 import { clearWatchHistory, groupWatchHistory, historyEpisodeLabel, readWatchHistory, removeWatchEntry, watchPercentage } from './watch-history.js'
-import { episodeKey, historySourceName } from './sources.js'
+import { episodeKey } from './sources.js'
 
 export function WatchHistory({
-  active, saveFailed, opening, resumeError, backLabel, sourceNames, onBack, onChange, onResume, t,
+  active, saveFailed, opening, resumeError, backLabel, onBack, onChange, onResume, t,
 }) {
   const heading = useRef(null)
   const confirmBox = useRef(null)
@@ -18,22 +18,13 @@ export function WatchHistory({
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(null)
   const [clearing, setClearing] = useState(false)
-  const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(new Set())
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(document.documentElement.lang || undefined,
     { year: 'numeric', month: 'numeric', day: 'numeric' }), [])
-  const filterChoices = useMemo(() => {
-    const choices = new Map()
-    for (const entry of entries ?? []) {
-      if (!choices.has(entry.sourceId)) choices.set(entry.sourceId, historySourceName(entry, sourceNames, t))
-    }
-    return choices
-  }, [entries, sourceNames, t])
-  const activeFilter = filterChoices.has(filter) ? filter : ''
   const episodeLabel = t('episodeLabel')
-  const groups = useMemo(() => groupWatchHistory(entries ?? [], { sourceId: activeFilter, query, episodeLabel }),
-    [entries, activeFilter, query, episodeLabel])
+  const groups = useMemo(() => groupWatchHistory(entries ?? [], { query, episodeLabel }),
+    [entries, query, episodeLabel])
 
   useLayoutEffect(() => {
     if (active) heading.current.focus({ preventScroll: true })
@@ -78,7 +69,6 @@ export function WatchHistory({
       setEntries(history.entries)
       if (!history.entries.length) {
         setQuery('')
-        setFilter('')
         setExpanded(new Set())
       }
       setError('')
@@ -116,18 +106,13 @@ export function WatchHistory({
             searchField.current.focus()
           }}><IClose size={15} /></IconButton>}
         </div>
-        {filterChoices.size > 1 && <select className="djp-history-filter" aria-label={t('historySourceFilter')}
-          value={activeFilter} disabled={Boolean(confirm) || opening} onChange={event => setFilter(event.currentTarget.value)}>
-          <option value="">{t('historyAllSources')}</option>
-          {[...filterChoices].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>}
       </div>}
       <div ref={content} className="djp-catalog-content">
         {confirm && <div ref={confirmBox} className="djp-history-confirm" tabIndex={-1}
           role="group" aria-label={t(confirm === 'all' ? 'historyClearPrompt' : 'historyDeletePrompt')}
           onKeyDown={event => { if (event.key === 'Escape' && !clearing) { event.stopPropagation(); setConfirm(null) } }}>
           <p>{t(confirm === 'all' ? 'historyClearPrompt' : 'historyDeletePrompt')}</p>
-          {confirm !== 'all' && <strong>{historySourceName(confirm, sourceNames, t)} · {confirm.title}
+          {confirm !== 'all' && <strong>{t('hongguoSource')} · {confirm.title}
             {confirm.episodic && ' · ' + historyEpisodeLabel(confirm, episodeLabel)}</strong>}
           <div>
             <button type="button" className="djp-text-button" disabled={clearing} onClick={() => setConfirm(null)}>{t('cancel')}</button>
@@ -162,7 +147,7 @@ export function WatchHistory({
               <header>
                 <h3>{latest.title}</h3>
                 <div className="djp-history-meta">
-                  <small>{historySourceName(latest, sourceNames, t)}</small>
+                  <small>{t('hongguoSource')}</small>
                   {Number.isFinite(latest.updatedAt) && <time dateTime={new Date(latest.updatedAt).toISOString()}>
                     {dateFormat.format(latest.updatedAt)}
                   </time>}

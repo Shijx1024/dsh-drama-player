@@ -1,13 +1,11 @@
 import { createHongguo, hongguoFailure, hongguoMediaPath } from './src/hongguo/source.js'
 import { createDesktopMedia } from './src/hongguo/desktop-media.js'
-import { createUpstreamSource, upstreamFailure } from './src/upstream.js'
 import { turnCompletionProjection } from './src/turn-completion.js'
 
 export const inject = ['connection', 'sessionProjections']
 
 export async function apply(ctx) {
   await ctx.sessionProjections.register(turnCompletionProjection)
-  const queryUpstream = createUpstreamSource()
   const hongguo = createHongguo()
   const desktopMedia = createDesktopMedia(hongguo.media)
   ctx.effect(() => () => {
@@ -28,18 +26,18 @@ export async function apply(ctx) {
       const source = payload?.source
       let result
       try {
-        if (source !== undefined && source !== 'huangguo' && source !== 'hongguo') {
+        if (source !== 'hongguo') {
           result = { ok: false, error: { code: 'sourceUnknown', message: 'sourceUnknown', details: {} } }
         } else {
-          const value = source === 'hongguo' ? await hongguo.query(payload, request.signal) : await queryUpstream(payload, request.signal)
-          if (source === 'hongguo' && payload.operation === 'play' && payload.desktop === true) {
+          const value = await hongguo.query(payload, request.signal)
+          if (payload.operation === 'play' && payload.desktop === true) {
             const desktopUrl = await desktopMedia.url(value.url)
             if (desktopUrl) value.desktopUrl = desktopUrl
           }
           result = { ok: true, value }
         }
       } catch (error) {
-        const code = source === 'hongguo' ? hongguoFailure(error) : upstreamFailure(error)
+        const code = hongguoFailure(error)
         result = { ok: false, error: { code, message: code, details: {} } }
       }
       return Response.json({ type: 'server-response', rpcId: envelope.rpcId, result }, {
