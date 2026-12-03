@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { ICheck, IRefresh } from './hghub-icons.jsx'
 
 const active = new Set(['waiting', 'scanned'])
 const messages = {
@@ -64,11 +65,14 @@ export function HongguoQrLogin({ account, onLogin, t }) {
   }, [account, generation, onLogin])
 
   return <div className="djp-qr-login">
-    {view.status === 'waiting' && view.image && <img className="djp-qr-code" src={view.image}
-      alt={t('hongguoQrImage')} draggable={false} />}
+    <div className="djp-qr-frame" data-state={view.status}>
+      {view.status === 'waiting' && view.image ? <img className="djp-qr-code" src={view.image}
+        alt={t('hongguoQrImage')} draggable={false} /> :
+        <span className="djp-qr-placeholder" aria-hidden="true">{view.status === 'scanned' ? <ICheck size={30} /> : <IRefresh size={24} />}</span>}
+    </div>
     <p className={view.error ? 'djp-history-feedback' : 'djp-account-notice djp-status'}
       role={view.error ? 'alert' : 'status'}>{t(view.error || messages[view.status])}</p>
     {view.status !== 'loading' && <button type="button" className="djp-text-button"
-      onClick={() => setGeneration(value => value + 1)}>{t('hongguoQrRefresh')}</button>}
+      onClick={() => setGeneration(value => value + 1)}><IRefresh size={15} />{t('hongguoQrRefresh')}</button>}
   </div>
 }

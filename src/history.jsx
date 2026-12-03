@@ -85,7 +85,7 @@ export function WatchHistory({
     <div className="djp-catalog-view djp-library-view">
       <header className="djp-catalog-head">
         <h2 ref={heading} tabIndex={-1}>{t('historyTitle')}</h2>
-        <IconButton label={t(backLabel)} onClick={onBack}><IBack size={21} /></IconButton>
+        <IconButton data-back="" label={t(backLabel)} onClick={onBack}><IBack size={21} /></IconButton>
         {Boolean(entries?.length) && <button type="button" className="djp-text-button"
           disabled={opening || Boolean(confirm)} onClick={event => confirmRemoval('all', event.currentTarget)}>{t('historyClear')}</button>}
       </header>

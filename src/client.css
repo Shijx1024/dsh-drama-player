@@ -60,11 +60,12 @@
 .djp-watch:fullscreen { width: 100%; height: 100%; background: var(--djp-screen); }
 .djp-browse {
   --djp-host-base: var(--dsw-alias-bg-base, #101722);
-  --djp-screen: color-mix(in srgb, var(--djp-host-base) 95%, #518bc2);
+  --djp-screen: color-mix(in srgb, var(--djp-host-base) 95%, #a2b5aa);
   --djp-text: var(--dsw-alias-label-primary, #f6f7fa);
   --djp-muted: color-mix(in srgb, var(--djp-text) 70%, var(--djp-screen));
   --djp-edge: color-mix(in srgb, var(--djp-text) 15%, var(--djp-screen));
-  --djp-focus: color-mix(in srgb, #4b8acb 54%, var(--djp-text));
+  --djp-focus: color-mix(in srgb, #268886 56%, var(--djp-text));
+  --djp-serif: Georgia, "Songti SC", "STSong", SimSun, serif;
   --djp-panel: color-mix(in srgb, var(--djp-host-base) 95%, var(--djp-text));
   --djp-surface: color-mix(in srgb, var(--djp-focus) 12%, var(--djp-panel));
   display: flex;
@@ -75,8 +76,8 @@
   background: var(--djp-screen);
 }
 .djp-browse .djp-icon-button:enabled:hover { background: var(--djp-surface); }
-.djp-browse .djp-primary { background: #335d9a; color: #fff; }
-.djp-browse .djp-primary:hover { background: #294e86; }
+.djp-browse .djp-primary { background: #215e61; color: #fff; }
+.djp-browse .djp-primary:hover { background: #164b51; }
 
 .djp-catalog-view {
   display: flex;
@@ -98,13 +99,15 @@
 }
 
 .djp-catalog-head button:first-child { margin-inline-start: -8px; }
-.djp-catalog-head > h2:first-child + .djp-icon-button { order: -1; margin-inline-start: -8px; }
+.djp-catalog-head > [data-back] { order: -1; margin-inline-start: -8px; }
 .djp-history-view { display: flex; flex: 1; min-height: 0; }
 .djp-login-page {
   display: grid;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
+  gap: 0;
+  width: min(100%, 570px);
+  margin-inline: auto;
   padding: var(--djp-gutter);
   overflow: auto;
   overscroll-behavior: contain;
@@ -118,13 +121,13 @@
   align-items: flex-start;
   justify-content: center;
   gap: clamp(9px, 3cqi, 14px);
-  min-height: clamp(144px, 48cqi, 208px);
+  min-height: clamp(112px, 39cqi, 184px);
   overflow: hidden;
   padding: 16px clamp(12px, 5cqi, 28px);
-  border-radius: 17px;
+  border-radius: 18px 18px 0 0;
   color: #fff;
-  background: radial-gradient(ellipse at 93% 18%, #83c6d3, transparent 51%),
-    linear-gradient(116deg, #142940 3%, #214b69 51%, #4891ac);
+  background: radial-gradient(ellipse at 94% 0%, #76ada7, transparent 62%),
+    linear-gradient(118deg, #102b38 8%, #23525a 62%, #467c7a);
 }
 .djp-masthead::before {
   position: absolute;
@@ -169,29 +172,68 @@
   font: inherit;
 }
 .djp-recent { display: grid; gap: 7px; min-width: 0; }
-.djp-recent h3 { margin: 0 0 2px; font-size: 14px; }
-.djp .djp-continue {
+.djp-recent-head, .djp-rail-controls { display: flex; align-items: center; }
+.djp-recent-head { justify-content: space-between; min-height: 28px; }
+.djp-recent-head h3 { margin: 0; font-size: 14px; }
+.djp-rail-controls { gap: 3px; }
+.djp-rail-controls .djp-icon-button { width: 28px; height: 28px; border: 1px solid var(--djp-edge); border-radius: 50%; }
+.djp-resume-rail {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 2px 8px;
-  padding: 9px 10px;
-  border: 1px solid var(--djp-edge);
+  position: relative;
+  grid-auto-flow: column;
+  grid-auto-columns: min(88%, 330px);
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--djp-edge) transparent;
+}
+.djp-resume-rail:has(> :only-child) { grid-auto-columns: 100%; }
+.djp .djp-continue {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: 4px 12px;
+  min-height: 88px;
+  padding: 12px 16px;
+  overflow: hidden;
+  scroll-snap-align: start;
+  border: 1px solid #395d64;
   border-radius: 12px;
-  background: var(--djp-panel);
+  color: #f5fbf8;
+  background: linear-gradient(112deg, #14303b, #19484e 62%, #236266);
   text-align: start;
 }
-.djp .djp-continue:hover { background: var(--djp-surface); }
-.djp-continue-play {
-  grid-column: 1; grid-row: 1 / span 2; align-self: center;
-  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 100%;
-  background: var(--djp-surface); color: var(--djp-focus);
+.djp-continue::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: repeating-radial-gradient(ellipse at 110% 155%, transparent 0 13px, #b8e7d525 14px, transparent 15px 22px);
+  mask-image: linear-gradient(90deg, transparent 16%, black);
 }
-.djp-continue strong, .djp-continue span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.djp-continue span { font-size: 12px; color: var(--djp-muted); }
-.djp-continue small { grid-column: 3; grid-row: 1 / span 2; align-self: center; color: var(--djp-focus); font-variant-numeric: tabular-nums; }
-.djp-continue progress { grid-column: 2 / -1; width: 100%; height: 3px; margin-top: 4px; appearance: none; border: 0; }
-.djp-continue progress::-webkit-progress-bar { border-radius: 3px; background: var(--djp-edge); }
-.djp-continue progress::-webkit-progress-value { border-radius: 3px; background: var(--djp-focus); }
+.djp .djp-continue:focus-visible { outline-color: #e2c491; outline-offset: -4px; }
+.djp .djp-continue:enabled:hover { background: linear-gradient(112deg, #183a45, #23565c 62%, #2e7173); }
+.djp-continue strong, .djp-resume-meta { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.djp-continue strong { font-size: 15px; line-height: 1.4; }
+.djp-resume-meta { font-size: 12px; color: #d7e5df; font-variant-numeric: tabular-nums; }
+.djp-continue-play {
+  grid-column: 2; grid-row: 1 / 3; align-self: center;
+  display: grid; place-items: center; width: 32px; height: 32px;
+  border-radius: 50%; background: #f5dfb0; color: #20373c;
+}
+.djp-resume-progress { display: flex; align-items: center; gap: 7px; grid-column: 1 / -1; }
+.djp-resume-progress small { color: #e5ede6; font-size: 10px; font-variant-numeric: tabular-nums; }
+.djp-resume-progress progress { flex: 1; min-width: 0; height: 3px; appearance: none; border: 0; border-radius: 2px; overflow: hidden; }
+.djp-resume-progress progress::-webkit-progress-bar { background: #ffffff38; }
+.djp-resume-progress progress::-webkit-progress-value { background: #ecd4a4; }
+@media (prefers-reduced-motion: no-preference) {
+  .djp-resume-rail { scroll-behavior: smooth; }
+}
 .djp-catalog-pages { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 10px; }
 .djp-catalog-pages span { color: var(--djp-muted); }
 .djp-catalog-filters, .djp-hongguo-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -215,15 +257,34 @@
 .djp-account-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .djp-account-head span { overflow-wrap: anywhere; color: var(--djp-muted); font-size: 12px; }
 .djp .djp-account-notice { margin: 0; }
-.djp-qr-login { display: grid; justify-items: center; gap: 8px; text-align: center; }
+.djp-login-page > :is(.djp-account, .djp-status, .djp-feedback) {
+  padding: clamp(14px, 5cqi, 25px); border: 1px solid var(--djp-edge);
+  border-top: 0; border-radius: 0 0 18px 18px; background: var(--djp-panel);
+}
+.djp-login-page .djp-account-head { justify-content: center; }
+.djp-login-page .djp-account-head strong { font: 700 19px/1.4 var(--djp-serif); }
+.djp-qr-login { display: grid; justify-items: center; gap: 12px; text-align: center; }
+.djp-qr-frame {
+  display: grid; place-items: center; width: min(100%, clamp(144px, 33cqh, 200px));
+  aspect-ratio: 1; padding: 5px; border: 1px solid var(--djp-edge); border-radius: 12px;
+  background: #fff; box-shadow: 0 4px 14px #102f3820;
+}
+.djp-qr-placeholder { color: #306e70; }
+.djp-qr-login > p { max-width: 30em; text-wrap: pretty; }
+.djp-qr-login > button { color: var(--djp-focus); }
+@container (max-height: 480px) {
+  .djp-masthead { min-height: 84px; padding-block: 8px; }
+  .djp-login-page .djp-account { gap: 6px; padding-block: 10px; }
+  .djp-qr-login { gap: 6px; }
+}
 .djp-qr-code {
   box-sizing: border-box;
   display: block;
-  inline-size: 204px;
+  inline-size: 100%;
   max-inline-size: 100%;
   aspect-ratio: 1;
-  padding: 10px;
-  border-radius: 8px;
+  padding: 6px;
+  border-radius: 6px;
   background: #fff;
   object-fit: contain;
   image-rendering: pixelated;

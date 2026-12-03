@@ -20,12 +20,10 @@ export function HongguoAccount({ account, status, onChange, active, t }) {
   return (
     <section className="djp-account" aria-label={t('hongguoAccount')}>
       <div className="djp-account-head">
-        <strong>{t('hongguoAccount')}</strong>
-        <span aria-live="polite">
-          {status.loggedIn
-            ? [status.userName, status.mobile].filter(Boolean).join(' · ') || t('hongguoAccount')
-            : t('hongguoAccountGuest')}
-        </span>
+        <strong>{t(status.loggedIn ? 'hongguoAccount' : 'scanToSignIn')}</strong>
+        {status.loggedIn && <span aria-live="polite">
+          {[status.userName, status.mobile].filter(Boolean).join(' · ') || t('hongguoAccount')}
+        </span>}
       </div>
       {status.loggedIn ? <button type="button" className="djp-text-button" disabled={loggingOut} onClick={logout}>
         {t(loggingOut ? 'hongguoLoggingOut' : 'hongguoLogout')}
