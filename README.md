@@ -1,66 +1,91 @@
-# DeepSeek娘播放器
+<h1 align="center">DeepSeek娘播放器</h1>
 
-在 DeepSeek Harness Desktop 的会话右侧栏观看视频。可浏览红果短剧，播放画面随侧栏大小调整，支持原比例播放、倍速、选集和全屏。
+<p align="center"><strong>让 DeepSeek 跑任务，在同一个窗口追剧。</strong></p>
+<p align="center">DeepSeek Harness 右侧栏的红果短剧播放器，支持扫码登录、快速跳转和分集续播。</p>
+<p align="center">
+  <a href="README.en.md">English</a> ·
+  <a href="#快速安装">快速安装</a> ·
+  <a href="#片库与播放">片库与播放</a> ·
+  <a href="#开发与维护">开发与维护</a>
+</p>
 
-## 安装
+<p align="center">
+  <img src="docs/media/player-preview.png" width="960" alt="DeepSeek娘播放器侧栏预览，展示红果片库、继续观看和热播榜。使用演示数据。">
+</p>
 
-需要 Windows x64 和 DSH Desktop `0.2.2-rc.5`。克隆仓库后，直接在 DSH 中添加插件，无需安装 Node.js 或运行构建命令。
+会话执行任务时，点输入框上方的 **摸鱼看剧** 就能打开播放器。**任务成功完成时自动暂停**，处理完结果，点击画面接着看。
+
+## 快速安装
+
+需要 **Windows x64** 和 **DSH Desktop `0.2.2-rc.5`**。仓库附带播放器构建产物及红果运行时，克隆后可直接安装。
 
 ```powershell
-git clone https://github.com/Shijx1024/dsh-plugin-djplayer.git
+git clone --depth 1 https://github.com/Shijx1024/dsh-drama-player.git
 ```
 
-1. 在 DSH Desktop 打开 **插件 → 添加插件**，选择克隆得到的 `dsh-plugin-djplayer` 目录。
-2. 打开会话的右侧栏，选择 **DeepSeek娘播放器**。首次使用请登录红果账号。已有登录状态时会直接进入红果片库。
-3. 在 **发现** 页可以浏览热播榜，或点击榜单上方的 **继续观看** 续播。点击 **观看历史** 可查找看过的分集。
-4. 将焦点放在播放画面上时，空格播放或暂停，左右方向键快退或快进 5 秒，M 切换静音，F 切换全屏。音量、静音、倍速和自动连播设置保存在本机。
+1. 在 **插件 → 添加插件** 中选择克隆得到的 `dsh-drama-player` 目录。
+2. 打开任意会话的右侧栏，选择 **DeepSeek娘播放器**。
+3. 首次使用时，在手机红果短剧 App 中打开 **我的 → 菜单 → 扫一扫**，扫描侧栏二维码并确认。之后打开播放器会自动进入片库。
 
-播放中控件会在闲置后淡出，移动鼠标或用键盘聚焦控件即可恢复。触屏上首次轻触唤醒控件，竖向滑动画面切换相邻分集。
+二维码过期时点击 **刷新二维码**。退出登录可在片库顶部打开 **红果账号**。登录态默认保存在本机的 `%APPDATA%\dsh-djplayer\hongguo-account.json`。
 
-返回目录、收起侧栏、切换到其他标签或离开会话时会暂停。关闭播放器标签后释放视频资源。HLS 分片由浏览器直接请求。
+## 片库与播放
 
-当前 DSH 会话执行任务时，输入框上方会出现 **摸鱼看剧**，点击即可打开右侧播放器。任务成功完成时，正在播放的视频会暂停，画面上会显示暂停原因。点击画面即可继续播放。
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 找剧 | 在 **发现** 看热播、新上架和题材片单，在 **探索片库** 筛选真人短剧、漫剧或 AI 剧。也可以搜索剧名、查看 **排行榜**，或在 **为你推荐** 中换一批。 |
+| 接着看 | **继续观看** 最多显示三部最近的作品，跨片库标签都可打开。**观看历史** 支持按剧名、集号或分集名称查找。 |
+| 调整播放 | 用进度条直接跳到目标位置。在播放设置里切换倍速、画质或自动连播。切换画质时保留播放位置、播放或暂停状态及倍速。 |
+| 切换分集 | 长剧可按集数范围选集，触屏上可纵向滑动切集。开启自动连播后，缓冲充足时会提前准备下一集。 |
 
-开启自动连播后，当前集缓冲充足时会准备紧邻的下一集，并在切集时接管已缓冲的媒体。暂停、缓冲不足、离开侧栏、打开选集或设置时会停止准备。遇到提前结束、媒体传输或解码错误时，播放器最多自动恢复两次，从最近的播放进度继续；持续失败时保留进度，可手动重试。
+返回片库、收起侧栏或切到其他标签时会暂停。遇到播放中断时，播放器会尝试从最近的有效进度恢复。
 
-切换任意片库标签时，导航栏上方的 **继续观看** 会保留，最多显示三部最近观看的作品。未看完的从原进度继续。看完一整集并已记录下一集时，可以直接打开下一集。剧目页也会根据当前分集目录提供播放、续看或重播入口。超过 30 集的长剧可在目录和播放画面按范围选集。
+### 快捷键
 
-**观看历史** 按剧目归组。可以按剧名、集号或分集名称搜索。旧记录可按剧名和集号查找，新记录还会保存分集名称。点击记录会打开指定分集，已播完的记录从头重播。
+先点击播放画面，再使用键盘。
 
-## 视频来源
+| 按键 | 操作 |
+| --- | --- |
+| <kbd>空格</kbd> | 播放或暂停 |
+| <kbd>←</kbd> / <kbd>→</kbd> | 快退 / 快进 5 秒 |
+| <kbd>M</kbd> | 切换静音 |
+| <kbd>F</kbd> | 切换全屏 |
 
-红果短剧目录、搜索和分集由 Host 加载。播放时，Host 请求手机播放器片源，按 Range 解密 CENC 分片后回给侧栏播放器。插件内置国内签名 JAR、原生资源和裁剪后的 Windows x64 Java 17。首次需要签名时，Host 启动一个监听随机回环端口的 Java 子进程，停用插件时回收。
+## 开发与维护
 
-打开未登录的播放器会自动显示二维码。用手机红果短剧 App 的「我的 → 菜单 → 扫一扫」扫描并确认，即可进入片库。二维码过期时点击 **刷新二维码**。登录态保存在本机的 `dsh-djplayer/hongguo-account.json`，可以从片库顶部的 **红果账号** 退出登录。
+使用 Node.js 22 或更新版本。在仓库根目录运行以下命令。
 
-进入红果后可切换 **发现、探索片库、排行榜、为你推荐**。发现从热播、新上架和实际题材标签生成不重复的片单。探索片库支持真人短剧、漫剧、AI 剧，可按题材、设定、背景和排序筛选。排行榜按作品类型提供热播榜和新剧榜。登录后可在推荐页使用 **换一批**。
+```powershell
+npm ci
+npm test
+npm run build
+npm run check:build
+```
 
-播放设置里的 **画质** 只列出当前片源和播放器支持的档位。切换画质会保留播放位置、播放或暂停状态及倍速，所选偏好应用到后续剧集。
+修改前端后将更新的 `dist/` 一并提交。调试时可用 `npm run build -- --debug`，重启 DSH 后可在片库底部选择本地视频。开发者控制台的 `[DJPlayer playback]` 记录取流、首帧及下一集预取命中。提交前用 `npm run build` 恢复普通构建。
 
-在 DSH 桌面端，红果进度条可直接从目标附近开始读取和解密。插件启用播放时会按需在本机回环地址提供带票据的媒体请求，随插件停用关闭。
+<details>
+<summary>红果运行时与源码入口</summary>
 
-原生库与 unidbg 依赖来自 [hongguo-desktop v1.4.0 发布包](https://github.com/dddmiku/hongguo-desktop/releases/tag/v1.4.0)，国内签名 JAR 从 [v1.5.14 源码](https://github.com/dddmiku/hongguo-desktop/tree/v1.5.14/native/sign) 构建。维护时将 v1.4.0 的 `runtime-win-x64.zip` 传给 `scripts/import-hongguo-signer.ps1 -Archive <zip>` 校验并提取依赖，把 v1.5.14 源码放在 `ref/hongguo-desktop`，再使用 Windows x64 JDK 17 执行 `npm run build:runtime` 重建签名 JAR 和裁剪 JRE。
+红果目录、登录和播放由插件 Host 处理。播放时按请求范围读取并解密视频。桌面端通过 Host 内的本机回环端口直接请求目标范围。签名使用随插件提供的国内签名 JAR、原生资源和裁剪版 Windows x64 Java 17，Java 子进程在首次签名时启动，插件停用时回收。
 
-## 本地调试
+重建运行时需要 Windows x64 JDK 17。将 v1.4.0 的 `runtime-win-x64.zip` 传给 `scripts/import-hongguo-signer.ps1 -Archive <zip>`，再将 v1.5.14 源码放到 `ref/hongguo-desktop` 并执行 `npm run build:runtime`。[原生依赖发布包](https://github.com/dddmiku/hongguo-desktop/releases/tag/v1.4.0) · [签名源码](https://github.com/dddmiku/hongguo-desktop/tree/v1.5.14/native/sign)
 
-仓库包含可直接安装的前端构建产物。开发时使用 Node.js 22 或更新版本，运行 `npm ci` 安装依赖；修改前端后运行 `npm run build`，并将更新后的 `dist/` 一并提交。运行 `npm run check:build` 可以检查构建产物是否与源码一致。
+| 路径 | 用途 |
+| --- | --- |
+| `src/client.jsx`、`src/catalog.jsx` | DSH 侧栏入口、片库和分集 |
+| `src/player.jsx`、`src/media.js`、`src/seek.jsx` | 播放、媒体加载和进度条 |
+| `src/next-episode.js` | 下一集准备和切集接管 |
+| `src/hongguo/` | 红果目录、签名、扫码登录及媒体传输 |
 
-使用 `npm run build -- --debug` 构建，重启 DSH Desktop 后，视频目录底部会出现本地视频选择器。运行 `npm run build` 可恢复普通版本；提交前请确保恢复普通版本。
+安装到开发 profile、验收和升级流程见 [DSH 插件开发工作流](docs/dsh-plugin-development.md)。
 
-调试构建在开发者控制台记录 `[DJPlayer playback]`，可查看取流耗时、首帧和下一集预取命中。日志仅使用临时编号和时间，不记录媒体链接或凭据。
+</details>
 
-## 目录
+## 许可与署名
 
-- `src/client.jsx` 注册 DSH 右侧栏标签并管理当前剧目与分集。
-- `src/player.jsx`、`src/media.js`、`src/seek.jsx` 分别负责播放界面、媒体加载和进度条交互。
-- `src/next-episode.js` 管理下一集缓冲和切集时的媒体接管。
-- `src/catalog.jsx` 显示目录和分集，`src/sources.js` 连接红果目录和播放接口。
-- `src/hongguo/` 是红果来源：`api.js` 请求与签名、`qr-login.js` 扫码登录、`account.js` 登录态存储、`spade.js` 解包 content key、`mp4.js` 解析 CENC 盒、`media.js` 按 Range 解密、`source.js` 暴露来源操作和媒体路由。
-- `scripts/build.mjs` 将 Client 和 hls.js 打包成 DSH 可加载的浏览器模块。
-- [DSH 插件开发工作流](docs/dsh-plugin-development.md) 记录通用的安装、验收和升级步骤。
+- 项目代码采用 PolyForm Noncommercial 1.0.0。控制条和图标基于 HGhub `1d6cc47` 的实现适配，手势、播放计时和连播准备参考 HGhub `9a2585e`。[代码许可证](LICENSE)
+- 登录页立绘采用 CC BY-NC-SA 4.0。[角色、素材与裁切版署名](ARTWORK.md)
+- hls.js 采用 Apache-2.0。[随构建分发的许可证](dist/LICENSE-hls.js.txt)
 
-## 许可证
-
-登录页角色立绘随插件在本地加载，采用 CC BY-NC-SA 4.0。角色设计、素材来源及本版裁切说明见[美术署名](ARTWORK.md)。
-
-项目代码采用 [PolyForm Noncommercial 1.0.0](LICENSE)。控制条和图标基于 HGhub `1d6cc47` 的实现适配，手势、播放计时和连播准备参考 HGhub `9a2585e`，版权声明见许可证。hls.js 适用 Apache-2.0，构建产物随附其许可证文本。
+如果它让等待任务的时间更好过，欢迎点个 **Star**。
